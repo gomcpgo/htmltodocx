@@ -425,6 +425,50 @@ func TestStructure(t *testing.T) {
 			},
 		},
 		{
+			// Word shades the space between two shaded paragraphs, so the
+			// grid's gap needs an unshaded paragraph to show.
+			name: "shaded cards with a gap between them stay apart",
+			html: `<div style="display:grid; gap:10px"><div style="background:#ccddee"><b>A</b><div>a</div></div>` +
+				`<div style="background:#ccddee"><b>B</b><div>b</div></div></div>`,
+			want: []string{`>a<`, `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/>`,
+				`<w:shd w:val="clear" w:color="auto" w:fill="CCDDEE"/>`, `>B<`},
+		},
+		{
+			name: "shaded paragraphs keep their default margins apart",
+			html: `<p style="background:#ccddee">A</p><p style="background:#eeddcc">B</p>`,
+			want: []string{`>A<`, `w:line="20" w:lineRule="exact"`, `>B<`},
+		},
+		{
+			name:    "shaded blocks with no space between them touch, as in a browser",
+			html:    `<div style="background:#ccddee">A</div><div style="background:#eeddcc">B</div><p style="background:#ccddee;margin:0">C</p>`,
+			wantNot: []string{`w:lineRule="exact"`},
+		},
+		{
+			name:    "paragraphs sharing their parent's shading are not split",
+			html:    `<div style="background:#ccddee"><p>A</p><p>B</p></div>`,
+			wantNot: []string{`w:lineRule="exact"`},
+		},
+		{
+			name: "link colour inherit takes the parent's colour",
+			html: `<p style="color:#336699">See <a href="https://example.com/" style="color:inherit">x</a></p>`,
+			want: []string{`<w:rStyle w:val="Hyperlink"/>`, `<w:color w:val="336699"/>`, `<w:t>x</w:t>`},
+		},
+		{
+			name: "link colour inherit with no colour around it is automatic",
+			html: `<p>See <a href="https://example.com/" style="color:inherit; text-decoration:none">x</a></p>`,
+			want: []string{`<w:rStyle w:val="Hyperlink"/>`, `<w:color w:val="auto"/>`, `<w:u w:val="none"/>`, `<w:t>x</w:t>`},
+		},
+		{
+			name: "link colour inherit finds a body colour moved to the defaults",
+			html: `<body style="color:#222222"><p><a href="https://example.com/" style="color:inherit">x</a></p></body>`,
+			want: []string{`<w:rStyle w:val="Hyperlink"/>`, `<w:color w:val="222222"/>`, `<w:t>x</w:t>`},
+		},
+		{
+			name:    "link colour revert keeps the link style's colour",
+			html:    `<p style="color:#336699"><a href="https://example.com/" style="color:revert">x</a></p>`,
+			wantNot: []string{`<w:color`},
+		},
+		{
 			name:    "a heading after a table keeps its style's space",
 			html:    `<table><tr><td>a</td></tr></table><h2>Next</h2>`,
 			want:    []string{`</w:tbl><w:p><w:pPr><w:pStyle w:val="Heading2"/>`},

@@ -121,6 +121,9 @@ type conv struct {
 	pendingNum       *pendingNum
 	pendingBookmarks []string
 	pendingBreak     bool
+	// spaceBefore says that a browser would leave space between the block
+	// written last and the next one: a margin, or a flex or grid row gap.
+	spaceBefore bool
 	// carry is inline content held for the start of the next paragraph: a
 	// badge or number that comes before a block in a flex row.
 	carry []item
@@ -633,6 +636,10 @@ func separateBoxes(prev model.Block, cur *[4]model.Border) {
 
 func (c *conv) block(n *html.Node, bc bctx, st style, bx box, o blockOpts) {
 	c.flushPara()
+	if c.spaceBefore || bx.spaceAbove(n.Data) {
+		c.keepShadingApart(bc, bx)
+	}
+	c.spaceBefore = false
 	if bx.breakBefore {
 		c.pendingBreak = true
 	}
@@ -643,6 +650,25 @@ func (c *conv) block(n *html.Node, bc bctx, st style, bx box, o blockOpts) {
 	if bx.breakAfter {
 		c.pendingBreak = true
 	}
+	// A last child's margin shows below its parent too, as margins collapse
+	// through a parent without padding or a border.
+	c.spaceBefore = c.spaceBefore || bx.spaceBelow(n.Data)
+}
+
+// keepShadingApart puts a spacer between a shaded paragraph and a block that
+// starts shading of its own, where a browser leaves space between them. Word
+// shades the space after a paragraph whenever the next paragraph is shaded,
+// in any colour, so two cards with a gap between them were drawn as one
+// block. Below a paragraph followed by an unshaded one, Word leaves the
+// space after unshaded, and the gap shows.
+func (c *conv) keepShadingApart(bc bctx, bx box) {
+	if !bx.bgSet || bx.bg == "" || bx.bg == bc.shade || len(*c.sink) == 0 {
+		return
+	}
+	if p, ok := (*c.sink)[len(*c.sink)-1].(*model.Paragraph); !ok || p.Props.Shade == "" || p.Props.Spacer {
+		return
+	}
+	*c.sink = append(*c.sink, &model.Paragraph{Props: model.ParaProps{Shade: bc.shade, Spacer: true}})
 }
 
 // blockBody converts the content of a block whose context is set up.

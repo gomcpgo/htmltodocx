@@ -81,6 +81,7 @@ type box struct {
 	justify     string // justify-content, lower case
 	gridCols    string // grid-template-columns as written
 	colGap      string // column gap as written
+	rowGap      string // row gap as written
 	bg          string // RRGGBB, or "" for transparent
 	bgSet       bool
 	marginLeft  int // twips
@@ -94,6 +95,11 @@ type box struct {
 	hasHeight   bool
 	valign      string
 	tableAlign  string
+
+	// Vertical margins, in twips, and whether CSS set them. An unset margin
+	// takes the browser's default for the tag (see spaceAbove).
+	marginTop, marginBottom       int
+	marginTopSet, marginBottomSet bool
 
 	// Border pieces, indexed by model.Top..model.Right. They are kept apart
 	// because CSS can set width, style and colour in separate declarations.
@@ -873,7 +879,15 @@ func (c *conv) applyDecl(st *style, bx *box, parent *style, d css.Decl) {
 	lv := strings.ToLower(val)
 	switch lv {
 	case "inherit", "initial", "unset", "revert", "revert-layer":
+		if d.Prop == "color" && st.inLink {
+			c.linkColorKeyword(st, parent, lv)
+		}
 		return
+	case "currentcolor":
+		if d.Prop == "color" && st.inLink {
+			c.linkColorKeyword(st, parent, lv)
+			return
+		}
 	}
 	switch d.Prop {
 	case "color":
@@ -1043,6 +1057,17 @@ func (c *conv) applyDecl(st *style, bx *box, parent *style, d css.Decl) {
 		if v, ok := expand4(css.Fields(lv)); ok {
 			c.applyMarginLeft(st, bx, v[model.Left])
 			bx.autoRight = v[model.Right] == "auto"
+			c.applyMarginV(st, bx, model.Top, v[model.Top])
+			c.applyMarginV(st, bx, model.Bottom, v[model.Bottom])
+		}
+	case "margin-top", "margin-block-start":
+		c.applyMarginV(st, bx, model.Top, lv)
+	case "margin-bottom", "margin-block-end":
+		c.applyMarginV(st, bx, model.Bottom, lv)
+	case "margin-block":
+		if f := css.Fields(lv); len(f) == 1 || len(f) == 2 {
+			c.applyMarginV(st, bx, model.Top, f[0])
+			c.applyMarginV(st, bx, model.Bottom, f[len(f)-1])
 		}
 	case "white-space":
 		switch lv {
@@ -1082,10 +1107,12 @@ func (c *conv) applyDecl(st *style, bx *box, parent *style, d css.Decl) {
 	case "gap", "grid-gap":
 		// "row column", or one value for both.
 		if f := css.Fields(lv); len(f) > 0 {
-			bx.colGap = f[len(f)-1]
+			bx.rowGap, bx.colGap = f[0], f[len(f)-1]
 		}
 	case "column-gap", "grid-column-gap":
 		bx.colGap = lv
+	case "row-gap", "grid-row-gap":
+		bx.rowGap = lv
 	case "visibility":
 		if lv == "hidden" || lv == "collapse" {
 			bx.display = "none"
@@ -1154,6 +1181,81 @@ func (c *conv) applyMarginLeft(st *style, bx *box, v string) {
 	if tw, ok := c.lengthTwips(v, st.emPt); ok {
 		bx.marginLeft = max(0, min(tw, maxIndent))
 	}
+}
+
+// linkColorKeyword handles `color: inherit` and its relatives on a link. A
+// link's colour is otherwise left to the Hyperlink character style, which is
+// blue, so `a.plain { color: inherit }` needs the surrounding colour written
+// on the run: the parent's, the document default moved there from <body>,
+// or Word's automatic colour. `initial` is the default text colour, and
+// `revert` goes back to the browser's link colour, the Hyperlink style's.
+// Other properties do not implement these keywords yet.
+func (c *conv) linkColorKeyword(st *style, parent *style, kw string) {
+	switch kw {
+	case "revert", "revert-layer":
+		return
+	case "initial":
+		st.color = "auto"
+	default: // inherit, unset (color is inherited), currentcolor
+		st.color = firstNonEmpty(parent.color, c.doc.Defaults.Color, "auto")
+	}
+	st.colorA = 0
+}
+
+// applyMarginV records a top or bottom margin. Only whether it leaves space
+// is used, so auto and negative margins count as none.
+func (c *conv) applyMarginV(st *style, bx *box, side int, v string) {
+	tw, ok := 0, v == "auto"
+	if !ok {
+		tw, ok = c.lengthTwips(v, st.emPt)
+	}
+	if !ok {
+		return
+	}
+	if side == model.Top {
+		bx.marginTop, bx.marginTopSet = max(tw, 0), true
+	} else {
+		bx.marginBottom, bx.marginBottomSet = max(tw, 0), true
+	}
+}
+
+// uaMarginTags are the elements a browser's default stylesheet gives top and
+// bottom margins.
+var uaMarginTags = map[string]bool{
+	"p": true, "h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true,
+	"ul": true, "ol": true, "menu": true, "dir": true, "dl": true, "blockquote": true,
+	"figure": true, "pre": true, "listing": true, "xmp": true, "plaintext": true, "hr": true,
+}
+
+// spaceAbove and spaceBelow report whether a block of this tag leaves space
+// above or below it in a browser: a margin set by CSS, or the default one.
+func (b *box) spaceAbove(tag string) bool {
+	if b.marginTopSet {
+		return b.marginTop > 0
+	}
+	return uaMarginTags[tag]
+}
+
+func (b *box) spaceBelow(tag string) bool {
+	if b.marginBottomSet {
+		return b.marginBottom > 0
+	}
+	return uaMarginTags[tag]
+}
+
+// gapped reports whether a flex or grid container leaves space between its
+// items. Items set side by side in a browser are stacked in Word, so a column
+// gap separates them as much as a row gap does.
+func (c *conv) gapped(bx *box, st *style) bool {
+	for _, g := range [2]string{bx.rowGap, bx.colGap} {
+		if g == "" {
+			continue
+		}
+		if tw, ok := c.lengthTwips(g, st.emPt); ok && tw > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // fontShorthand handles the common shapes of the font shorthand:

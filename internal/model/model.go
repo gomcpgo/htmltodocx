@@ -149,6 +149,9 @@ type ParaProps struct {
 	PageBreakBefore bool
 	Bidi            bool
 	Num             *NumRef
+	// Spacer marks an empty paragraph one point high that keeps two shaded
+	// blocks apart; only Shade applies to it.
+	Spacer bool
 }
 
 // TabStop is a custom tab stop. Pos is in twips from the start of the text
@@ -296,7 +299,7 @@ type RunProps struct {
 	Strike     Tri
 	SmallCaps  Tri
 	Caps       Tri
-	Color      string // RRGGBB
+	Color      string // RRGGBB; "auto" for Word's automatic colour, over a character style's; "" for unset
 	Shade      string // RRGGBB
 	Vert       int8
 	RTL        bool
