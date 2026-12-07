@@ -253,6 +253,7 @@ func (c *conv) table(n *html.Node, bc bctx, st style, bx box) {
 		}
 		t.Rows = append(t.Rows, row)
 	}
+	keepOuterBorders(t)
 	*c.sink = append(*c.sink, t)
 	if bx.breakAfter {
 		c.pendingBreak = true
@@ -284,6 +285,49 @@ func cellBorders(cell *tcell) *[4]model.Border {
 		return nil
 	}
 	return &b
+}
+
+// keepOuterBorders gives each cell on an edge of the table the table's border
+// on that edge, where it is at least as wide as the cell's own. In Word a
+// cell's border replaces the table's, so `td { border-bottom: 1px solid }`
+// erased the bottom of a table's 2px frame. CSS draws both borders when
+// they are separate and keeps the wider one when they collapse.
+func keepOuterBorders(t *model.Table) {
+	if t.Borders == nil {
+		return
+	}
+	last := len(t.Rows) - 1
+	for r := range t.Rows {
+		cells := t.Rows[r].Cells
+		for i := range cells {
+			if cells[i].Borders == nil {
+				continue // the cell has no borders, so Word draws the table's
+			}
+			b := *cells[i].Borders
+			if r == 0 {
+				b[model.Top] = outerBorder(t.Borders[model.Top], b[model.Top])
+			}
+			if r == last {
+				b[model.Bottom] = outerBorder(t.Borders[model.Bottom], b[model.Bottom])
+			}
+			if i == 0 {
+				b[model.Left] = outerBorder(t.Borders[model.Left], b[model.Left])
+			}
+			if i == len(cells)-1 {
+				b[model.Right] = outerBorder(t.Borders[model.Right], b[model.Right])
+			}
+			cells[i].Borders = &b
+		}
+	}
+}
+
+// outerBorder picks between the table's border and a cell's on the same
+// edge. A side the cell leaves empty already shows the table's border.
+func outerBorder(table, cell model.Border) model.Border {
+	if table.Style != "" && cell.Style != "" && table.Size >= cell.Size {
+		return table
+	}
+	return cell
 }
 
 // cellBlocks converts the contents of a cell into its own list of blocks.

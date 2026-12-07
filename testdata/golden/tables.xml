@@ -191,7 +191,7 @@
 <w:tcPr>
 <w:tcW w:w="1704" w:type="dxa"/>
 <w:tcBorders>
-<w:bottom w:val="single" w:sz="6" w:space="0" w:color="CCCCCC"/>
+<w:bottom w:val="single" w:sz="12" w:space="0" w:color="000000"/>
 </w:tcBorders>
 </w:tcPr>
 <w:p>
@@ -204,7 +204,7 @@
 <w:tcPr>
 <w:tcW w:w="1704" w:type="dxa"/>
 <w:tcBorders>
-<w:bottom w:val="single" w:sz="6" w:space="0" w:color="CCCCCC"/>
+<w:bottom w:val="single" w:sz="12" w:space="0" w:color="000000"/>
 </w:tcBorders>
 </w:tcPr>
 <w:p>
@@ -217,7 +217,7 @@
 <w:tcPr>
 <w:tcW w:w="1704" w:type="dxa"/>
 <w:tcBorders>
-<w:bottom w:val="single" w:sz="6" w:space="0" w:color="CCCCCC"/>
+<w:bottom w:val="single" w:sz="12" w:space="0" w:color="000000"/>
 </w:tcBorders>
 </w:tcPr>
 <w:p>
@@ -230,7 +230,7 @@
 <w:tcPr>
 <w:tcW w:w="3912" w:type="dxa"/>
 <w:tcBorders>
-<w:bottom w:val="single" w:sz="6" w:space="0" w:color="CCCCCC"/>
+<w:bottom w:val="single" w:sz="12" w:space="0" w:color="000000"/>
 </w:tcBorders>
 </w:tcPr>
 <w:p>
@@ -394,6 +394,7 @@
 <w:pPr>
 <w:pStyle w:val="Caption"/>
 <w:keepNext/>
+<w:spacing w:before="160"/>
 <w:jc w:val="center"/>
 </w:pPr>
 <w:r>
