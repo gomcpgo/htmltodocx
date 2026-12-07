@@ -159,6 +159,7 @@
 <w:r>
 <w:rPr>
 <w:rStyle w:val="Hyperlink"/>
+<w:color w:val="222222"/>
 <w:u w:val="none"/>
 </w:rPr>
 <w:t>plain one</w:t>

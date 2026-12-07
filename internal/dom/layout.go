@@ -46,6 +46,7 @@ func (c *conv) layoutChildren(n *html.Node, bc bctx, bx box) {
 	switch {
 	case anyBlock || (bx.layout == "flex" && bx.flexColumn) || (bx.layout == "grid" && len(starts) == 0):
 		row := bx.layout == "flex" && !bx.flexColumn
+		gapped := c.gapped(&bx, &bc.st)
 		for i, it := range items {
 			// In a row, a badge or number before a block of text sits at
 			// the start of the text's first line, as in a browser.
@@ -53,6 +54,9 @@ func (c *conv) layoutChildren(n *html.Node, bc bctx, bx box) {
 				continue
 			}
 			c.flushPara()
+			if gapped && i > 0 {
+				c.spaceBefore = true
+			}
 			c.renderItem(it, bc)
 			c.flushPara()
 			c.flushCarry(&bc)

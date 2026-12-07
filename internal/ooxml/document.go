@@ -105,8 +105,17 @@ const spaceAfterTable = 160
 
 func (d *docWriter) paragraph(p *model.Paragraph, afterTable bool) {
 	b := &d.b
-	b.s(`<w:p>`)
 	pp := &p.Props
+	if pp.Spacer {
+		b.s(`<w:p><w:pPr>`)
+		if pp.Shade != "" {
+			b.s(`<w:shd w:val="clear" w:color="auto" w:fill="`, pp.Shade, `"/>`)
+		}
+		b.s(`<w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/>`,
+			`<w:rPr><w:sz w:val="2"/><w:szCs w:val="2"/></w:rPr></w:pPr></w:p>`)
+		return
+	}
+	b.s(`<w:p>`)
 	// Headings keep the larger space before that their style gives them, and
 	// an empty paragraph (such as one carrying a section's rule) is already
 	// a line of space.

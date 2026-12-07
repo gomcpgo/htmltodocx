@@ -106,7 +106,7 @@ func (c *conv) inlineSVG(n *html.Node, bc bctx) {
 	iw, ih := svgOwnSize(im)
 	w, h := c.imageSize(bc, st, bx, iw, ih)
 	color := st.color
-	if color == "" {
+	if color == "" || color == "auto" {
 		color = c.doc.Defaults.Color
 	}
 	pngData, svgData, ok := c.svgPair(im, w, h, color)
