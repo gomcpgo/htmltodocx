@@ -28,6 +28,7 @@ import (
 	"golang.org/x/net/html/charset"
 
 	"github.com/gomcpgo/htmltodocx/internal/dom"
+	"github.com/gomcpgo/htmltodocx/internal/model"
 	"github.com/gomcpgo/htmltodocx/internal/ooxml"
 )
 
@@ -59,12 +60,16 @@ type Margins struct {
 	Top, Right, Bottom, Left Twips
 }
 
-// Page describes the page setup. The zero value is A4 portrait with one
-// inch margins.
+// Page describes the page setup. What is left at its zero value is taken
+// from the document's CSS @page rules (size and margin, in absolute units)
+// when CSS is fully applied, and otherwise defaults to A4 portrait with one
+// inch margins. Fields that are set win over @page.
 type Page struct {
-	Size      PageSize // zero means A4
+	Size PageSize // zero means @page's size, else A4
+	// Landscape turns the page. When false, @page may still ask for
+	// landscape, with "size: landscape" or a size whose width is larger.
 	Landscape bool
-	Margins   Margins // all zero means one inch on every side
+	Margins   Margins // all zero means @page's margins, else one inch
 }
 
 // CSSMode selects how much CSS is honoured.
@@ -106,6 +111,26 @@ type Options struct {
 
 	// CSS selects how much CSS is applied.
 	CSS CSSMode
+
+	// Reference, if set, is a .docx file whose look the output takes on: its
+	// styles (matched by name, so the ones the converter uses take the
+	// reference's formatting), document defaults, theme, fonts, list
+	// definitions, headers and footers, and page setup. Page settings in
+	// Options still win over the reference's, and the reference's win over
+	// the document's CSS @page rules. Convert returns an error wrapping
+	// ErrReference if the file cannot be used.
+	Reference []byte
+
+	// TOC adds a table of contents built from the headings: a field that
+	// Word fills in with page numbers when it is updated, with one linked
+	// entry per heading already in place for readers that do not update
+	// fields. It replaces the first element with role="doc-toc", if there
+	// is one, and otherwise goes at the start of the document.
+	TOC bool
+
+	// TOCLevels is how many heading levels the table of contents lists,
+	// from 1 to 9; 0 means 3.
+	TOCLevels int
 
 	// BaseURL resolves relative links, image sources and stylesheet
 	// references. When it is empty a <base href> in the document is used if
@@ -157,16 +182,36 @@ func Convert(ctx context.Context, r io.Reader, w io.Writer, opts *Options) error
 		return err
 	}
 
-	wopt := pageOptions(o.Page)
-	wopt.Created = o.Created
-	if wopt.Created.IsZero() {
-		wopt.Created = time.Now()
+	var ref *ooxml.Reference
+	if len(o.Reference) > 0 {
+		if ref, err = ooxml.ReadReference(o.Reference); err != nil {
+			return fmt.Errorf("htmltodocx: %w", err)
+		}
+		if o.Warn != nil {
+			for _, msg := range ref.Warnings {
+				o.Warn(Warning{"reference", msg})
+			}
+		}
 	}
 
+	// The page is settled once the document's stylesheets are read, since
+	// their @page rules count where Options leaves something unset.
+	var wopt ooxml.Options
 	dopt := dom.Options{
-		CSS:        int(o.CSS),
-		TextWidth:  wopt.PageWidth - wopt.MarginLeft - wopt.MarginRight,
-		TextHeight: wopt.PageHeight - wopt.MarginTop - wopt.MarginBottom,
+		CSS:       int(o.CSS),
+		TOCLevels: tocLevels(o),
+		Page: func(pc model.PageCSS) (int, int) {
+			wopt = pageOptions(o.Page, withReference(pc, ref))
+			if ref != nil {
+				wopt.Reference = ref
+				if p := ref.Page; p.Header >= 0 && p.Footer >= 0 {
+					wopt.HeaderDist, wopt.FooterDist = p.Header, p.Footer
+				}
+				wopt.Gutter = max(ref.Page.Gutter, 0)
+			}
+			return wopt.PageWidth - wopt.MarginLeft - wopt.MarginRight,
+				wopt.PageHeight - wopt.MarginTop - wopt.MarginBottom
+		},
 	}
 	if o.BaseURL != "" {
 		u, err := url.Parse(o.BaseURL)
@@ -186,6 +231,10 @@ func Convert(ctx context.Context, r io.Reader, w io.Writer, opts *Options) error
 	if err != nil {
 		return err
 	}
+	wopt.Created = o.Created
+	if wopt.Created.IsZero() {
+		wopt.Created = time.Now()
+	}
 	if err := ooxml.Write(w, doc, wopt); err != nil {
 		return fmt.Errorf("htmltodocx: writing document: %w", err)
 	}
@@ -203,23 +252,43 @@ func ConvertString(ctx context.Context, htmlText string, opts *Options) ([]byte,
 
 const minTextArea = 1440 // never let margins squeeze the text below an inch
 
-func pageOptions(p Page) ooxml.Options {
-	size := p.Size
-	if size.Width <= 0 || size.Height <= 0 {
-		size = A4
+// pageOptions settles the page setup. What the caller sets in Page wins;
+// what it leaves unset comes from the document's @page rules, and then from
+// the defaults (A4 portrait, one inch margins).
+func pageOptions(p Page, pc model.PageCSS) ooxml.Options {
+	var w, h int
+	switch {
+	case p.Size.Width > 0 && p.Size.Height > 0:
+		w, h = int(p.Size.Width), int(p.Size.Height)
+	case pc.Width > 0 && pc.Height > 0:
+		w, h = pc.Width, pc.Height
+	default:
+		w, h = int(A4.Width), int(A4.Height)
 	}
-	w, h := int(size.Width), int(size.Height)
-	if p.Landscape {
+	// Orientation: Landscape in Options, else the one @page asks for (by a
+	// keyword or by giving the longer side first), else portrait. It applies
+	// to whichever size was chosen.
+	landscape := p.Landscape || pc.Orientation == "landscape"
+	if landscape == (w < h) {
 		w, h = h, w
 	}
 	m := p.Margins
 	if m == (Margins{}) {
 		m = Margins{Inch, Inch, Inch, Inch}
+		side := func(v int, dst *Twips) {
+			if v >= 0 {
+				*dst = Twips(v)
+			}
+		}
+		side(pc.Margins[model.Top], &m.Top)
+		side(pc.Margins[model.Right], &m.Right)
+		side(pc.Margins[model.Bottom], &m.Bottom)
+		side(pc.Margins[model.Left], &m.Left)
 	}
 	o := ooxml.Options{
 		PageWidth:    w,
 		PageHeight:   h,
-		Landscape:    p.Landscape,
+		Landscape:    w > h,
 		MarginTop:    max(int(m.Top), 0),
 		MarginRight:  max(int(m.Right), 0),
 		MarginBottom: max(int(m.Bottom), 0),
@@ -277,4 +346,41 @@ func DirLoader(dir string) ResourceLoader {
 		}
 		return data, nil
 	}
+}
+
+// tocLevels returns the heading levels the table of contents lists, or 0
+// for none.
+func tocLevels(o Options) int {
+	if !o.TOC {
+		return 0
+	}
+	if o.TOCLevels <= 0 {
+		return 3
+	}
+	return min(o.TOCLevels, 9)
+}
+
+// ErrReference is wrapped by the error Convert returns when
+// Options.Reference is not a .docx file it can use.
+var ErrReference = ooxml.ErrReference
+
+// withReference lays a reference document's page setup over what the
+// document's @page rules ask for, since the reference wins over them.
+func withReference(pc model.PageCSS, ref *ooxml.Reference) model.PageCSS {
+	if ref == nil {
+		return pc
+	}
+	rp := ref.Page
+	if rp.Width > 0 && rp.Height > 0 {
+		pc.Width, pc.Height, pc.Orientation = rp.Width, rp.Height, "portrait"
+		if rp.Landscape || rp.Width > rp.Height {
+			pc.Orientation = "landscape"
+		}
+	}
+	for side, v := range map[int]int{model.Top: rp.Top, model.Right: rp.Right, model.Bottom: rp.Bottom, model.Left: rp.Left} {
+		if v >= 0 {
+			pc.Margins[side] = v
+		}
+	}
+	return pc
 }

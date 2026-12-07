@@ -30,8 +30,21 @@ func TestPathologicalInputs(t *testing.T) {
 			}
 			return b.String()
 		}(),
-		"rules":      "<style>" + strings.Repeat("div div div div p span, .a .b .c * {color:red}\n", 300) + "</style>" + strings.Repeat("<div class='a'><div class='b'><div class='c'><p><span>x</span></p></div></div></div>", 1000),
-		"lists":      strings.Repeat("<ol><li>a<ul><li>b</li></ul></li></ol>", 5000),
+		"rules": "<style>" + strings.Repeat("div div div div p span, .a .b .c * {color:red}\n", 300) + "</style>" + strings.Repeat("<div class='a'><div class='b'><div class='c'><p><span>x</span></p></div></div></div>", 1000),
+		"lists": strings.Repeat("<ol><li>a<ul><li>b</li></ul></li></ol>", 5000),
+		// Many references to many notes, and to one note, and notes nested
+		// in notes sections nested in each other.
+		"footnotes": func() string {
+			var b strings.Builder
+			for i := 0; i < 3000; i++ {
+				fmt.Fprintf(&b, "<p>a<a role=doc-noteref href=#n%d>1</a><a role=doc-noteref href=#n0>1</a></p>", i)
+			}
+			b.WriteString(strings.Repeat("<section role=doc-endnotes><ol>", 100))
+			for i := 0; i < 3000; i++ {
+				fmt.Fprintf(&b, "<li id=n%d><p>note<a role=doc-noteref href=#n%d>x</a><a role=doc-backlink href=#r>b</a></p></li>", i, i+1)
+			}
+			return b.String()
+		}(),
 		"cells":      "<table>" + strings.Repeat("<tr>"+strings.Repeat("<td rowspan=3 colspan=2>x</td>", 40)+"</tr>", 1000) + "</table>",
 		"pre":        "<pre>" + strings.Repeat("line\n<b>x</b>\t", 20000),
 		"entities":   strings.Repeat("&amp;&lt;\x01\xff", 50000),

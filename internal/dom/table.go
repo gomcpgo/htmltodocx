@@ -1,6 +1,7 @@
 package dom
 
 import (
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -76,6 +77,11 @@ func (c *conv) table(n *html.Node, bc bctx, st style, bx box) {
 			colLens = append(colLens, l)
 		}
 	}
+	// The cellpadding attribute is padding on every cell, weaker than CSS.
+	cellPad := -1.0
+	if v, err := strconv.Atoi(strings.TrimSpace(attr(n, "cellpadding"))); err == nil && v >= 0 {
+		cellPad = float64(min(v, maxCellPaddingPx)) * 0.75
+	}
 	addRow := func(tr *html.Node, pst *style, groupBg string, dst *[]*trow) {
 		if hasAttr(tr, "hidden") {
 			return
@@ -95,6 +101,13 @@ func (c *conv) table(n *html.Node, bc bctx, st style, bx box) {
 			}
 			if td.Data != "th" {
 				row.allHead = false
+			}
+			if cellPad >= 0 {
+				for side := range cbx.pad {
+					if !cbx.padSet[side] {
+						cbx.pad[side], cbx.padSet[side] = cellPad, true
+					}
+				}
 			}
 			row.cells = append(row.cells, &tcell{n: td, st: cst, bx: cbx, row: row})
 		}
@@ -175,10 +188,32 @@ func (c *conv) table(n *html.Node, bc bctx, st style, bx box) {
 		tableW = min(c.resolveWidth(bx.width, &st, avail), avail)
 	}
 	t.Width = tableW
-	widths, known, pad := c.columnWidths(rows, colLens, ncols, tableW, avail, &st)
+	widths, known, tight := c.columnWidths(rows, colLens, ncols, tableW, avail, &st)
 	t.Cols = widths
-	if pad != cellPadding {
-		t.CellMargin = pad / 2
+	tableMar := model.NoMargins
+	if tight {
+		tableMar[model.Left], tableMar[model.Right] = tightPadding/2, tightPadding/2
+	}
+	cellMar, uniform := uniformCellMargins(rows)
+	if uniform {
+		for side, m := range cellMar {
+			if m >= 0 {
+				tableMar[side] = m
+			}
+		}
+	}
+	if tableMar != model.NoMargins {
+		t.CellMargins = &tableMar
+	}
+	// sideMargin is the left or right margin a cell ends up with.
+	sideMargin := func(m [4]int, side int) int {
+		switch {
+		case m[side] >= 0:
+			return m[side]
+		case tableMar[side] >= 0:
+			return tableMar[side]
+		}
+		return cellPadding / 2
 	}
 
 	// Borders.
@@ -227,13 +262,21 @@ func (c *conv) table(n *html.Node, bc bctx, st style, bx box) {
 			if allKnown {
 				mc.Width = w
 			}
+			own := model.NoMargins
 			if src.n != nil {
 				mc.Shade = firstNonEmpty(src.bx.bg, src.row.bx.bg, src.row.bg, bx.bg)
 				mc.VAlign = firstNonEmpty(src.bx.valign, src.row.bx.valign)
 				if cssBorders {
 					mc.Borders = cellBorders(src)
 				}
+				if !uniform {
+					own = cellMargins(&src.bx)
+					if own != model.NoMargins {
+						mc.Margins = &own
+					}
+				}
 			}
+			pad := sideMargin(own, model.Left) + sideMargin(own, model.Right)
 			if cell.n != nil && cell.origin == nil {
 				cbc := bctx{
 					st:        cell.st,
@@ -328,6 +371,47 @@ func outerBorder(table, cell model.Border) model.Border {
 		return table
 	}
 	return cell
+}
+
+// maxCellPaddingPx and maxCellMargin bound cell padding: the cellpadding
+// attribute in pixels, and any side's margin in twips (one inch).
+const (
+	maxCellPaddingPx = 96
+	maxCellMargin    = 1440
+)
+
+// cellMargins returns the margins a cell's own padding asks for, in twips;
+// a side without padding is -1, the table's.
+func cellMargins(bx *box) [4]int {
+	m := model.NoMargins
+	for side, set := range bx.padSet {
+		if set {
+			m[side] = min(int(math.Round(bx.pad[side]*20)), maxCellMargin)
+		}
+	}
+	return m
+}
+
+// uniformCellMargins reports whether every cell of the table has the same
+// padding, and returns it. Padding shared by every cell is written once, on
+// the table, which keeps files small and is how an author would set it in
+// Word. Filler cells, which have no element, do not count.
+func uniformCellMargins(rows []*trow) ([4]int, bool) {
+	first, seen := model.NoMargins, false
+	for _, r := range rows {
+		for _, cell := range r.cells {
+			if cell.n == nil || cell.origin != nil {
+				continue
+			}
+			m := cellMargins(&cell.bx)
+			if !seen {
+				first, seen = m, true
+			} else if m != first {
+				return model.NoMargins, false
+			}
+		}
+	}
+	return first, seen
 }
 
 // cellBlocks converts the contents of a cell into its own list of blocks.
@@ -447,7 +531,8 @@ func (c *conv) resolveWidth(l css.Length, st *style, avail int) int {
 
 // columnWidths works out a width for every column. known[i] reports whether
 // column i's width is fixed: given by the document, or a share of a table
-// whose width is given. pad is the left plus right cell margin to use.
+// whose width is given. tight reports that the default cell margins were
+// narrowed to make room.
 //
 // Declared widths are kept. The other columns are sized from their content,
 // as a browser's automatic table layout does: each gets at least the width
@@ -456,14 +541,42 @@ func (c *conv) resolveWidth(l css.Length, st *style, avail int) int {
 // width of its text on one line). A table without a width shrinks to its
 // content.
 //
+// Each column is measured with its cells' own left and right padding, where
+// the author set it, and the table style's margins otherwise.
+//
 // When the minimums do not fit, room is found in steps before any word has
-// to break: narrower cell margins, then less slack on the text estimates.
-// If even that is not enough, the columns that want the most room give way
-// first, so short words in narrow columns stay whole.
-func (c *conv) columnWidths(rows []*trow, colLens []css.Length, ncols, tableW, avail int, st *style) (widths []int, known []bool, pad int) {
+// to break: narrower default cell margins (padding the author set is kept),
+// then less slack on the text estimates. If even that is not enough, the
+// columns that want the most room give way first, so short words in narrow
+// columns stay whole.
+func (c *conv) columnWidths(rows []*trow, colLens []css.Length, ncols, tableW, avail int, st *style) (widths []int, known []bool, tight bool) {
 	widths = make([]int, ncols)
 	known = make([]bool, ncols)
-	pad = cellPadding
+	pad := cellPadding
+	// The widest left and right padding the author gave a column's cells.
+	colL, colR := make([]int, ncols), make([]int, ncols)
+	for i := range colL {
+		colL[i], colR[i] = -1, -1
+	}
+	for _, r := range rows {
+		for _, cell := range r.cells {
+			if cell.n != nil && cell.origin == nil && cell.span == 1 {
+				m := cellMargins(&cell.bx)
+				colL[cell.col] = max(colL[cell.col], m[model.Left])
+				colR[cell.col] = max(colR[cell.col], m[model.Right])
+			}
+		}
+	}
+	colPad := func(i int) int {
+		l, r := colL[i], colR[i]
+		if l < 0 {
+			l = pad / 2
+		}
+		if r < 0 {
+			r = pad / 2
+		}
+		return l + r
+	}
 	total := tableW
 	if total == 0 {
 		total = avail
@@ -520,8 +633,8 @@ func (c *conv) columnWidths(rows []*trow, colLens []css.Length, ncols, tableW, a
 		maxs := make([]int, ncols)
 		measure := func(slack float64) (sumMin, sumMax int) {
 			for _, i := range open {
-				mins[i] = max(int(float64(textMin[i])*(1+slack))+pad, minColWidth)
-				maxs[i] = max(int(float64(textMax[i])*(1+slack))+pad, mins[i])
+				mins[i] = max(int(float64(textMin[i])*(1+slack))+colPad(i), minColWidth)
+				maxs[i] = max(int(float64(textMax[i])*(1+slack))+colPad(i), mins[i])
 				sumMin += mins[i]
 				sumMax += maxs[i]
 			}
@@ -574,7 +687,7 @@ func (c *conv) columnWidths(rows []*trow, colLens []css.Length, ncols, tableW, a
 			widths[i] = max(widths[i]*limit/sum, 1)
 		}
 	}
-	return widths, known, pad
+	return widths, known, pad == tightPadding
 }
 
 // capMins lowers the largest of the open columns' minimum widths until they

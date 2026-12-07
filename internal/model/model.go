@@ -29,6 +29,8 @@ const (
 	StyleHyperlink      = "Hyperlink"
 	StyleTableGrid      = "TableGrid"
 	StyleTablePlain     = "TablePlain"
+	StyleFootnoteText   = "FootnoteText"
+	StyleFootnoteRef    = "FootnoteReference"
 )
 
 // Tri is a three-state flag. Unset means "whatever the paragraph or
@@ -48,6 +50,16 @@ type Document struct {
 	Defaults Defaults
 	Blocks   []Block
 	Nums     []NumDef
+	// Footnotes are numbered from 1 in the order of their references, which
+	// is the order Word numbers them in.
+	Footnotes []*Footnote
+}
+
+// Footnote is the text of a footnote. A FootnoteRef with its ID marks where
+// it is referred to.
+type Footnote struct {
+	ID     int
+	Blocks []Block
 }
 
 // Defaults is formatting that applies to the whole document, taken from the
@@ -67,6 +79,14 @@ func (d Defaults) Scale() float64 {
 		return 1
 	}
 	return d.SizePt / BaseSizePt
+}
+
+// PageCSS is the page setup a document's CSS @page rules ask for. Lengths
+// are in twips.
+type PageCSS struct {
+	Width, Height int    // the size, 0 when not given
+	Orientation   string // "portrait", "landscape" or "" when not given
+	Margins       [4]int // by side (Top..Right); -1 when not given
 }
 
 // Meta holds document properties.
@@ -122,7 +142,7 @@ type NumRef struct {
 	Level int
 }
 
-// Block is a block-level node: *Paragraph, *Table or *HorizontalRule.
+// Block is a block-level node: *Paragraph, *Table, *HorizontalRule or *TOC.
 type Block interface{ block() }
 
 // Paragraph is a paragraph of inline content.
@@ -195,10 +215,14 @@ type Table struct {
 	// Fixed keeps the column widths as given instead of letting the reader
 	// fit them to the content.
 	Fixed bool
-	// CellMargin is the left and the right margin of every cell, in twips;
-	// 0 means the table style's.
-	CellMargin int
+	// CellMargins are the default margins of the table's cells, in twips,
+	// by side; -1 means the table style's. nil means the style's on every
+	// side.
+	CellMargins *[4]int
 }
+
+// NoMargins is a set of cell margins that are all the table style's.
+var NoMargins = [4]int{-1, -1, -1, -1}
 
 // Row is a table row.
 type Row struct {
@@ -222,14 +246,25 @@ type Cell struct {
 	Shade   string // RRGGBB or ""
 	VAlign  string // "", "top", "center" or "bottom"
 	Borders *[4]Border
-	Margins *[4]int // space between the borders and the content, twips; nil for the table's
+	// Margins are the space between the borders and the content, in twips,
+	// by side; -1 for the table's. nil means the table's on every side.
+	Margins *[4]int
 }
 
 func (*Paragraph) block()      {}
 func (*Table) block()          {}
 func (*HorizontalRule) block() {}
+func (*TOC) block()            {}
 
-// Inline is an inline node: *Text, *LineBreak, *Link, *Image or *Bookmark.
+// TOC is a table of contents: a field that Word can update, listing the
+// headings of levels 1 to Levels. Its cached result is filled from the
+// headings by the writer.
+type TOC struct {
+	Levels int // 1..9
+}
+
+// Inline is an inline node: *Text, *LineBreak, *Link, *Image, *Bookmark or
+// *FootnoteRef.
 type Inline interface{ inline() }
 
 // Text is a run of text with uniform formatting. A newline in Text is a line
@@ -274,11 +309,17 @@ type Bookmark struct {
 	Name string
 }
 
-func (*Text) inline()      {}
-func (*LineBreak) inline() {}
-func (*Link) inline()      {}
-func (*Image) inline()     {}
-func (*Bookmark) inline()  {}
+func (*Text) inline()        {}
+func (*LineBreak) inline()   {}
+func (*Link) inline()        {}
+func (*Image) inline()       {}
+func (*Bookmark) inline()    {}
+func (*FootnoteRef) inline() {}
+
+// FootnoteRef is the reference mark of a footnote, numbered by the reader.
+type FootnoteRef struct {
+	ID int
+}
 
 // Vertical alignment of a run.
 const (

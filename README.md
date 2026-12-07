@@ -8,7 +8,7 @@ Convert HTML to Word documents (`.docx`) in pure Go.
 - **Safe on untrusted input.** Malformed HTML is parsed the way browsers parse it. The library never reads files or the network unless you hand it a loader.
 - **Two dependencies,** both from the Go project: `golang.org/x/net` (the HTML5 parser) and `golang.org/x/image` (the rasterizer that draws SVG).
 
-Status: v0.1, first version. The API may still change.
+Status: v0.2. The API may still change.
 
 ## Install
 
@@ -38,8 +38,10 @@ err = htmltodocx.Convert(ctx, strings.NewReader(html), out, &htmltodocx.Options{
 
 | Option | Meaning |
 |---|---|
-| `Page` | Paper size, orientation and margins. |
+| `Page` | Paper size, orientation and margins. What is left unset comes from a reference document, then from the page's CSS `@page` rule. |
 | `CSS` | `CSSAll` (default), `CSSInlineOnly` or `CSSNone`. |
+| `TOC`, `TOCLevels` | Add a table of contents of the headings (three levels unless set), in place of an element with `role="doc-toc"` or at the start. |
+| `Reference` | A `.docx` whose styles, theme, fonts, headers, footers and page setup the output takes on. |
 | `BaseURL` | Resolves relative links, images and stylesheets. |
 | `Resources` | Loads images and stylesheets. Without it only `data:` images are embedded and other images become their alt text. |
 | `Warn` | Called for anything dropped or approximated. |
@@ -52,6 +54,7 @@ go install github.com/gomcpgo/htmltodocx/cmd/html2docx@latest
 
 html2docx report.html                  # writes report.docx
 html2docx report.html -o out.docx -page letter -landscape
+html2docx report.html -toc -reference brand.docx
 html2docx - -o out.docx < report.html
 ```
 
@@ -69,8 +72,9 @@ The command loads images and stylesheets only from the input file's directory (o
 | `<input type="checkbox">` | ☐ / ☒ |
 | `dl`, `dt`, `dd` | Term and indented definition |
 | `blockquote` | Quote style, nested by indent |
-| `pre` | Source Code style, line breaks and tabs kept |
-| `table` | Tables with `colspan`, `rowspan`, `thead` repeat-header rows, `caption`, column widths (declared, or sized from the text as a browser does), borders and shading, nested tables |
+| `pre` | Source Code style, line breaks and tabs kept. Code marked up by highlight.js or Prism is coloured even without its stylesheet |
+| Footnotes | Real Word footnotes from the markup of pandoc, GitHub, markdown-it, Python-Markdown and kramdown, and the DPUB-ARIA roles |
+| `table` | Tables with `colspan`, `rowspan`, `thead` repeat-header rows, `caption`, column widths (declared, or sized from the text as a browser does), borders, shading, cell padding and `cellpadding`, nested tables |
 | `img` | Embedded PNG, JPEG, GIF and SVG from `data:` URIs or the resource loader, sized from attributes, CSS or the image itself, and never wider than the page |
 | `svg` | Inline drawings become pictures: the drawing itself, which Word 2016 and later show, plus a PNG rendering for other readers. Scripts, event handlers and outside references are removed |
 | `figure`, `figcaption` | Picture kept with its Caption-style paragraph |
@@ -82,7 +86,7 @@ The command loads images and stylesheets only from the input file's directory (o
 
 Selectors: type, class, id, attribute (`[a]`, `=`, `~=`, `|=`, `^=`, `$=`, `*=`), descendant, child `>`, sibling `+` and `~`, `:first-child`, `:last-child`, `:only-child`, `:nth-child()`, `:first-of-type`, `:last-of-type`, `:not()`, `:root`, `:link`, `:empty`. Specificity, source order and `!important` are honoured. `@media print` and `@media all` blocks apply; screen-only and width-dependent blocks do not.
 
-Properties: `color`, `background-color`, `background`, `background-image`, `font-family`, `font-size`, `font-weight`, `font-style`, `font` , `font-variant: small-caps`, `text-transform`, `text-decoration`, `text-align`, `vertical-align`, `line-height`, `text-indent`, `margin-left`, `white-space`, `display` (`none`, block, inline, `flex`, `grid`, `inline-block`), `flex-direction`, `justify-content`, `grid-template-columns`, `gap`, `visibility`, `direction`, `list-style-type`, `page-break-before/after`, `break-before/after`, `width`, `height`, `border` in all its forms on tables, cells and blocks, and `padding` on blocks that draw a border or background.
+Properties: `color`, `background-color`, `background`, `background-image`, `font-family`, `font-size`, `font-weight`, `font-style`, `font` , `font-variant: small-caps`, `text-transform`, `text-decoration`, `text-align`, `vertical-align`, `line-height`, `text-indent`, `margin-left`, `white-space`, `display` (`none`, block, inline, `flex`, `grid`, `inline-block`), `flex-direction`, `justify-content`, `grid-template-columns`, `gap`, `visibility`, `direction`, `list-style-type`, `page-break-before/after`, `break-before/after`, `width`, `height`, `border` in all its forms on tables, cells and blocks, `padding` on table cells and on blocks that draw a border or background, and `@page` `size` and `margin`.
 
 Flex and grid layouts are approximated, since Word paragraphs cannot sit side by side. Items always stay separate. A row of short items stays on one line: spread items (`justify-content: space-between`) are split by a space and a tab, with a right tab stop at the margin, and packed items by a space. A grid of short items gives one line per grid row with tab stops at the columns. Items holding block content (cards, panels) become one block each. `inline-block` boxes keep a space from the words around them.
 
@@ -94,14 +98,15 @@ Font, colour, size and line height set on `body` become the document's defaults 
 
 ## Not yet supported
 
-Footnotes, syntax highlighting, a reference `.docx` for custom styles, table of contents fields, text in the PNG rendering of SVG, MathML (its text is kept), floats and positioning, `calc()`, cell padding. Unsupported markup degrades to its text and is reported through `Warn`.
+Text in the PNG rendering of SVG, MathML (its text is kept), floats and positioning, `calc()`, `@page :first` and named pages, endnotes. Unsupported markup degrades to its text and is reported through `Warn`.
 
-HTML nested more than 512 elements deep is rejected by the parser and `Convert` returns an error.
+HTML nested more than 512 elements deep is rejected by the parser and `Convert` returns an error. `Convert` also returns an error for a reference document it cannot read (`ErrReference`).
 
 ## Untrusted input
 
 - The library opens no files and makes no network requests by itself. `Resources` is the only way anything outside the HTML is read, and `DirLoader` confines reads to one directory (no absolute paths, no `..`, no escaping symlinks).
 - `javascript:` and other script-like link schemes are dropped.
+- A reference document is read with limits on its files and sizes, measured while decompressing, so a zip bomb is refused.
 - Work is bounded for hostile input (selector matching, nesting depth), and `ctx` cancellation is honoured. For input from strangers, set a deadline on `ctx` and limit the input size.
 
 ## Testing
@@ -109,7 +114,7 @@ HTML nested more than 512 elements deep is rejected by the parser and `Convert` 
 ```
 go test ./...                              # unit, golden, schema and round-trip tests
 go test -update .                          # rewrite golden files after an intended change
-go test -fuzz FuzzConvert -fuzztime 1m .   # fuzzing
+go test -fuzz FuzzConvert -fuzztime 1m .   # fuzzing; also FuzzReference and FuzzReferenceParts
 go test -bench . .
 ```
 
