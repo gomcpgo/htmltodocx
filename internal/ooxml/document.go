@@ -66,7 +66,7 @@ func (d *docWriter) blocks(blocks []model.Block, inCell bool) {
 	for _, blk := range blocks {
 		switch v := blk.(type) {
 		case *model.Paragraph:
-			d.paragraph(v)
+			d.paragraph(v, prevTable)
 			prevTable = false
 		case *model.HorizontalRule:
 			d.b.s(`<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="A6A6A6"/></w:pBdr>`)
@@ -98,10 +98,19 @@ func (d *docWriter) blocks(blocks []model.Block, inCell bool) {
 	}
 }
 
-func (d *docWriter) paragraph(p *model.Paragraph) {
+// spaceAfterTable is the space before a paragraph that follows a table: the
+// same as the space after a paragraph, so a table is set off from the text
+// below it as well as from the text above. Word puts no space after a table.
+const spaceAfterTable = 160
+
+func (d *docWriter) paragraph(p *model.Paragraph, afterTable bool) {
 	b := &d.b
 	b.s(`<w:p>`)
 	pp := &p.Props
+	// Headings keep the larger space before that their style gives them, and
+	// an empty paragraph (such as one carrying a section's rule) is already
+	// a line of space.
+	before := afterTable && len(p.Inlines) > 0 && !strings.HasPrefix(pp.Style, model.StyleHeadingPrefix)
 	mark := b.Len()
 	b.s(`<w:pPr>`)
 	empty := b.Len()
@@ -139,10 +148,19 @@ func (d *docWriter) paragraph(p *model.Paragraph) {
 	if pp.Bidi {
 		b.s(`<w:bidi/>`)
 	}
-	if pp.Line > 0 {
-		b.s(`<w:spacing w:line="`)
-		b.i(pp.Line)
-		b.s(`" w:lineRule="auto"/>`)
+	if pp.Line > 0 || before {
+		b.s(`<w:spacing`)
+		if before {
+			b.s(` w:before="`)
+			b.i(spaceAfterTable)
+			b.s(`"`)
+		}
+		if pp.Line > 0 {
+			b.s(` w:line="`)
+			b.i(pp.Line)
+			b.s(`" w:lineRule="auto"`)
+		}
+		b.s(`/>`)
 	}
 	if pp.IndentLeft > 0 || pp.IndentRight > 0 || pp.FirstLine != 0 {
 		b.s(`<w:ind`)

@@ -321,6 +321,7 @@
 <w:pBdr>
 <w:bottom w:val="single" w:sz="6" w:space="3" w:color="E5E7EB"/>
 </w:pBdr>
+<w:spacing w:before="160"/>
 </w:pPr>
 <w:r>
 <w:t>Step one</w:t>

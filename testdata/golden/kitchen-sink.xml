@@ -667,6 +667,7 @@
 <w:p>
 <w:pPr>
 <w:keepNext/>
+<w:spacing w:before="160"/>
 </w:pPr>
 <w:r>
 <w:drawing>

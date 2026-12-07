@@ -399,6 +399,38 @@ func TestStructure(t *testing.T) {
 			want: []string{`<w:tblStyle w:val="TablePlain"/>`, `<w:tcBorders><w:bottom w:val="single" w:sz="6" w:space="0" w:color="FF0000"/></w:tcBorders>`},
 		},
 		{
+			// Word lets a cell border replace the table's on the same edge.
+			name: "table frame survives thinner cell borders on its edge",
+			html: `<table style="border: 2px solid #000"><tr><td style="border-bottom: 1px solid #ccc">a</td></tr>` +
+				`<tr><td style="border-bottom: 1px solid #ccc">b</td></tr></table>`,
+			want: []string{
+				`<w:tcBorders><w:bottom w:val="single" w:sz="6" w:space="0" w:color="CCCCCC"/></w:tcBorders>`,
+				`<w:tcBorders><w:bottom w:val="single" w:sz="12" w:space="0" w:color="000000"/></w:tcBorders>`,
+			},
+		},
+		{
+			name:    "a wider cell border on the table's edge is kept",
+			html:    `<table style="border: 1px solid #000"><tr><td style="border-bottom: 4px solid #f00">a</td></tr></table>`,
+			want:    []string{`<w:tcBorders><w:bottom w:val="single" w:sz="24" w:space="0" w:color="FF0000"/></w:tcBorders>`},
+			wantNot: []string{`<w:tcBorders><w:bottom w:val="single" w:sz="6"`},
+		},
+		{
+			name: "text after a table is set off from it",
+			html: `<table><tr><td>a</td></tr></table><p>after</p><p style="line-height: 2">next</p>` +
+				`<table><tr><td>b</td></tr></table><p style="line-height: 2">spaced</p>`,
+			want: []string{
+				`</w:tbl><w:p><w:pPr><w:spacing w:before="160"/></w:pPr>`, `>after<`,
+				`<w:spacing w:line="480" w:lineRule="auto"/>`, `>next<`,
+				`</w:tbl><w:p><w:pPr><w:spacing w:before="160" w:line="480" w:lineRule="auto"/>`, `>spaced<`,
+			},
+		},
+		{
+			name:    "a heading after a table keeps its style's space",
+			html:    `<table><tr><td>a</td></tr></table><h2>Next</h2>`,
+			want:    []string{`</w:tbl><w:p><w:pPr><w:pStyle w:val="Heading2"/>`},
+			wantNot: []string{`w:before="160"`},
+		},
+		{
 			name: "inline css",
 			html: `<p style="text-align:center"><span style="color:#f00;font-weight:bold;font-size:18pt;background-color:yellow">x</span></p>`,
 			want: []string{`<w:jc w:val="center"/>`, `<w:b/><w:bCs/><w:color w:val="FF0000"/><w:sz w:val="36"/><w:szCs w:val="36"/><w:shd w:val="clear" w:color="auto" w:fill="FFFF00"/>`},

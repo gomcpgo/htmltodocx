@@ -123,8 +123,11 @@ Tables are laid out in two passes. The first places every cell on a grid, resolv
 Borders:
 
 - If CSS puts a border on the table or any cell, borders are written exactly as CSS says, per side.
+- **The table's frame wins on its own edges.** In Word a cell's border replaces the table's border on the same edge, so `.lined { border: 2px solid } .lined td { border-bottom: 1px solid #ccc }` lost the bottom of the frame: the last row's grey rule was drawn instead. CSS draws both when borders are separate and keeps the wider when they collapse, so a cell on an edge takes the table's border there unless its own is wider (`keepOuterBorders` in `internal/dom/table.go`). A side the cell leaves empty already shows the table's border.
 - `border="0"`, or CSS that removes the table's border, gives a borderless table.
 - Otherwise the table gets a thin grid. A browser would draw an unstyled table with no borders at all, but an invisible grid is rarely what someone wants in a Word document. This is a deliberate departure.
+
+Space after: paragraphs are spaced by the 8pt after each one, and Word puts no space after a table, so the text below a table (or a box drawn as one) touched its bottom border. The writer gives a paragraph that follows a table the same 8pt before it. Headings keep the larger space their style gives them, and empty paragraphs, such as one carrying a section's rule, are left alone because they are a line of space already. A list item after a table nested in the previous item also gets the space, where a browser would leave none; telling the two apart would need the writer to know about HTML.
 
 Width: tables shrink to fit their content, as in a browser, unless a width is given. Column widths follow the browser's automatic table layout (`columnWidths` in `internal/dom/table.go`). Widths given on `col`, `th` and `td` are kept. Each other column gets at least its minimum, the width of its longest word, and the room left over is shared in proportion to how much more each would take to fit its text on one line. Before this, columns were equal, and a narrow first column of names broke words in the middle ("Organi / c Search").
 
