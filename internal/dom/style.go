@@ -109,7 +109,8 @@ type box struct {
 	bSet    [4]bool // a border-style was given for this side, possibly "none"
 	bHasWid [4]bool
 
-	pad [4]float64 // padding in points, by side
+	pad    [4]float64 // padding in points, by side
+	padSet [4]bool    // padding was given for this side, possibly 0
 
 	// badge marks a small fixed-size block, such as an icon in a coloured
 	// square, that is laid out inline (see isBadge).
@@ -332,6 +333,7 @@ func (c *conv) computeStyle(n *html.Node, parent *style) (style, box) {
 	if c.opt.CSS == CSSNone {
 		return st, bx
 	}
+	highlightDefaults(n, &st, parent)
 
 	// Author styles: normal declarations first, then !important ones; within
 	// each, stylesheet rules before the style attribute.
@@ -350,7 +352,7 @@ func (c *conv) computeStyle(n *html.Node, parent *style) (style, box) {
 		// The page's background, margins, borders and padding are not
 		// paragraph formatting.
 		bx.bg, bx.bgSet, bx.marginLeft = "", false, 0
-		bx.bStyle, bx.pad = [4]string{}, [4]float64{}
+		bx.bStyle, bx.pad, bx.padSet = [4]string{}, [4]float64{}, [4]bool{}
 	}
 	finishColors(&st, &bx)
 	if bx.hasWidth && bx.display != "inline" && bx.display != "none" && c.isBadge(n, &st, &bx) {
@@ -1168,7 +1170,7 @@ func (c *conv) applyPadding(st *style, bx *box, side int, v string) {
 		return
 	}
 	if pt, ok := l.Points(st.emPt, c.rootPt); ok && pt >= 0 {
-		bx.pad[side] = pt
+		bx.pad[side], bx.padSet[side] = pt, true
 	}
 }
 

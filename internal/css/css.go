@@ -162,6 +162,47 @@ type Stylesheet struct {
 	idx      [3]ruleIndex // by pseudo-element: none, Before, After
 	order    int
 	nthCache map[*html.Node]int
+
+	page        []Decl // declarations of @page rules without a selector, in order
+	pageSkipped int    // @page rules with a selector (:first, named pages)
+}
+
+// PageDecls returns the declarations of every @page rule that applies to all
+// pages, in source order, so later ones win. Margin boxes such as
+// @top-center are left out.
+func (s *Stylesheet) PageDecls() []Decl { return s.page }
+
+// PageRulesSkipped returns how many @page rules were ignored because they
+// select some pages only (:first, :left, :right, named pages).
+func (s *Stylesheet) PageRulesSkipped() int { return s.pageSkipped }
+
+// maxPageDecls bounds the @page declarations kept.
+const maxPageDecls = 256
+
+// stripBlocks removes nested {...} blocks, such as @page margin boxes, from
+// a rule body.
+func stripBlocks(body string) string {
+	if !strings.Contains(body, "{") {
+		return body
+	}
+	out := make([]byte, 0, len(body))
+	for i := 0; i < len(body); {
+		j := scanTo(body, i, "{")
+		out = append(out, body[i:j]...)
+		if j >= len(body) {
+			break
+		}
+		// Drop the at-keyword before the block along with the block. The
+		// scan back only covers text that is then removed, so the whole is
+		// linear.
+		k := len(out) - 1
+		for k >= 0 && out[k] != ';' && out[k] != '}' {
+			k--
+		}
+		out = append(out[:k+1], ';')
+		i = matchBrace(body, j) + 1
+	}
+	return string(out)
 }
 
 // NewStylesheet returns an empty stylesheet.
@@ -222,6 +263,13 @@ func (s *Stylesheet) parse(t string, depth int) {
 				}
 			case "@supports", "@layer":
 				s.parse(body, depth+1)
+			case "@page":
+				if strings.TrimSpace(rest) != "" {
+					s.pageSkipped++
+				} else if len(s.page) < maxPageDecls {
+					decls := ParseDeclarations(stripBlocks(body))
+					s.page = append(s.page, decls[:min(len(decls), maxPageDecls-len(s.page))]...)
+				}
 			}
 			continue
 		}

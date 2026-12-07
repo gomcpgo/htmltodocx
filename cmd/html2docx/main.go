@@ -32,13 +32,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("html2docx", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	out := fs.String("o", "", "output file (default: input name with .docx; \"-\" for standard output)")
-	page := fs.String("page", "a4", "page size: a4, letter or legal")
-	landscape := fs.Bool("landscape", false, "landscape orientation")
-	margin := fs.Float64("margin", 25.4, "page margin in millimetres")
+	page := fs.String("page", "a4", "page size: a4, letter or legal (default: the document's @page size, else a4)")
+	landscape := fs.Bool("landscape", false, "landscape orientation (default: as the document's @page says)")
+	margin := fs.Float64("margin", 25.4, "page margin in millimetres (default: the document's @page margins, else 25.4)")
 	cssMode := fs.String("css", "all", "CSS to apply: all, inline or none")
 	base := fs.String("base", "", "base URL for relative links")
 	resDir := fs.String("resources", "", "directory to load images and stylesheets from (default: the input file's directory)")
 	quiet := fs.Bool("q", false, "do not print warnings")
+	toc := fs.Bool("toc", false, "add a table of contents (in place of an element with role=\"doc-toc\", else at the start)")
+	tocLevels := fs.Int("toc-levels", 3, "heading levels the table of contents lists, 1 to 9")
+	reference := fs.String("reference", "", "a .docx file whose styles, headers, footers and page setup the output takes on")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: html2docx [flags] input.html   (use - to read standard input)")
 		fs.PrintDefaults()
@@ -65,26 +68,48 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	}
 	input := inputs[0]
 
+	// Page flags apply only when given, so that a document's own @page rule
+	// is not overridden by the flags' defaults.
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+
 	opts := &htmltodocx.Options{BaseURL: *base}
+	if *tocLevels < 1 || *tocLevels > 9 {
+		return fmt.Errorf("toc-levels must be from 1 to 9")
+	}
+	opts.TOC, opts.TOCLevels = *toc, *tocLevels
+	if *reference != "" {
+		data, err := os.ReadFile(*reference)
+		if err != nil {
+			return err
+		}
+		opts.Reference = data
+	}
+	var size htmltodocx.PageSize
 	switch strings.ToLower(*page) {
 	case "a4":
-		opts.Page.Size = htmltodocx.A4
+		size = htmltodocx.A4
 	case "letter":
-		opts.Page.Size = htmltodocx.Letter
+		size = htmltodocx.Letter
 	case "legal":
-		opts.Page.Size = htmltodocx.Legal
+		size = htmltodocx.Legal
 	default:
 		return fmt.Errorf("unknown page size %q", *page)
+	}
+	if given["page"] {
+		opts.Page.Size = size
 	}
 	opts.Page.Landscape = *landscape
 	if *margin < 0 || *margin > 200 {
 		return fmt.Errorf("margin out of range")
 	}
-	m := htmltodocx.Mm(*margin)
-	if m == 0 {
-		m = 1 // all-zero margins mean "default" to the library
+	if given["margin"] {
+		m := htmltodocx.Mm(*margin)
+		if m == 0 {
+			m = 1 // all-zero margins mean "default" to the library
+		}
+		opts.Page.Margins = htmltodocx.Margins{Top: m, Right: m, Bottom: m, Left: m}
 	}
-	opts.Page.Margins = htmltodocx.Margins{Top: m, Right: m, Bottom: m, Left: m}
 	switch strings.ToLower(*cssMode) {
 	case "all":
 		opts.CSS = htmltodocx.CSSAll

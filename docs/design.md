@@ -28,7 +28,7 @@ internal/ooxml: document.xml, styles.xml, numbering.xml, rels, media
 zip → .docx
 ```
 
-The model is the seam. The reader knows nothing about XML and the writer knows nothing about HTML or CSS, so each can be tested and replaced alone. A future reference-docx feature only touches the writer; a future Markdown reader would only produce the model.
+The model is the seam. The reader knows nothing about XML and the writer knows nothing about HTML or CSS, so each can be tested and replaced alone. Reference documents only touch the writer; a future Markdown reader would only produce the model.
 
 ## Decisions
 
@@ -36,7 +36,7 @@ The model is the seam. The reader knows nothing about XML and the writer knows n
 
 - `Convert(ctx, io.Reader, io.Writer, *Options)` streams in and out. `nil` options mean defaults, and every zero value is a sensible default (A4, one inch margins, all CSS).
 - **No I/O unless asked.** HTML is often untrusted. An `<img src>` or `<link href>` must not be able to make the library read a file or call a server. All such access goes through `Options.Resources`, which the caller supplies. `DirLoader` is the safe ready-made choice for files on disk; it uses `os.Root`, so paths cannot escape the directory even through symlinks.
-- **Errors are for I/O, not for content.** Anything the converter cannot represent degrades to text and is reported through `Options.Warn`. The one exception is the HTML parser's limit of 512 nested elements, which surfaces as an error.
+- **Errors are for I/O, not for content.** Anything the converter cannot represent degrades to text and is reported through `Options.Warn`. The exceptions are the HTML parser's limit of 512 nested elements, and a reference document that cannot be used (`ErrReference`).
 
 ### Formatting model
 
@@ -152,6 +152,61 @@ Substitution is bounded for hostile input: one substituted value may not exceed 
 
 The document is treated as print media: `@media print` and `@media all` apply; screen-only blocks and anything with a feature query (`min-width` and so on) do not, because those are written for viewport sizes that mean nothing on paper.
 
+### Cell padding
+
+`padding` on `td` and `th`, and the `cellpadding` attribute on `table`, become cell margins. CSS wins over the attribute, so `cellpadding="8"` with `td { padding: 0 }` gives no padding; `box.padSet` records which sides CSS set, because `padding: 0` must still win. When every cell has the same padding it is written once, as the table's `w:tblCellMar`, which keeps files small and is how a Word author would set it; otherwise each cell gets its own `w:tcMar`. A side nobody set is left out and keeps the table style's margin. Percentages are ignored, since they would refer to the containing block's width. Margins are capped at an inch, and `cellpadding` at 96px.
+
+Column widths are measured with each column's own padding (the widest its single-column cells ask for), so padding widens a column rather than squeezing its text. The narrower margins used when a table does not fit only replace the style's defaults, never padding the author set.
+
+### Page setup
+
+The page comes from three places, in order of strength: `Options.Page`, a reference document (below), and the document's CSS `@page` rules, then the defaults (A4 portrait, one inch). Each field counts on its own: a caller who sets only `Landscape` still gets the `@page` size, turned. The CLI passes its page flags only when they are given, so a document's own `@page` is not overridden by the flags' defaults.
+
+`@page` is read only when all CSS is applied. `size` takes `auto`, `portrait`, `landscape`, a named size (A3 to A5, B4, B5, JIS-B4, JIS-B5, letter, legal, ledger) with or without an orientation, or one or two lengths; `margin` and its longhands take one to four lengths. Only absolute units count, since a page has no font size or containing block for `em` or `%` to refer to. Rules that select some pages (`:first`, `:left`, `:right`, named pages) are ignored with a warning, since a Word section has one setup, and so are margin boxes such as `@top-center`. Later rules win. Sizes are clamped to Word's limits (1 to 22 inches); margins that leave less than an inch of text are dropped, as before.
+
+The page has to be known before the body is converted, because image and table widths depend on the text width. `dom.Options.Page` is a callback: the reader calls it once the stylesheets are read, and the caller settles the page and returns the text area.
+
+### Table of contents
+
+`Options.TOC` (CLI `-toc`, `-toc-levels`) adds a `TOC \o "1-N" \h \z \u` field, three levels unless set otherwise. It replaces the first element with `role="doc-toc"`, which is how pandoc and other generators mark the contents they write themselves; otherwise it goes at the start. Without the option such an element is ordinary content. Only that role is recognised: class names such as `toc` are too loose.
+
+Word fills the field in when it is updated. Until then readers show its cached result, which the writer fills from the headings: one entry per heading, in the TOC 1 to TOC 9 styles, linking to a hidden `_Toc` bookmark on the heading, with no page numbers since the converter does no page layout. The entries are built in the writer from the model's heading paragraphs, so the reader needs no knowledge of them.
+
+`w:updateFields` is not set. It would make Word ask, every time the file is opened, whether to update fields that refer to other files, which reads as a warning, and Word for the web and other readers ignore it. The cached entries already work as a table of contents; updating the field (F9, or Update Table) adds the page numbers.
+
+### Syntax highlighting
+
+Code that a highlighter has marked up is coloured by the page's theme stylesheet, which pages usually load from elsewhere and the converter then does not have. So token spans inside `pre` or `code` get colours from a small built-in palette: highlight.js classes (`hljs-keyword`, and highlight.js 11's `hljs-title class_`) and Prism's (`token keyword`). The palette is applied as a browser default, before author styles, so any colour the page's CSS gives a span wins, and so does an author's theme as a whole. Comments are also italic. The colours are our own, each with a contrast ratio of at least 4.5 on the code block's grey (a test checks this). Token classes outside code are left alone, since `token` is a common word, and nothing is applied when CSS is off. Raw code without markup is not tokenised.
+
+### Footnotes
+
+HTML has no footnotes; Markdown converters write a reference as a link to a list item in a notes section. The conventions recognised are the DPUB-ARIA roles and the common converters' classes:
+
+| | Markup |
+|---|---|
+| Reference | `a[role~=doc-noteref]`, `a.footnote-ref`, `a[data-footnote-ref]`, `a[rel~=footnote]`, `sup.footnote-ref > a` |
+| Notes section | `[role~=doc-endnotes]`, `.footnotes`, `.footnote`, `[data-footnotes]` on a section, div, aside, footer, list or nav |
+| Note | an `li` in a notes section, or `[role~=doc-endnote]`, `[role~=doc-footnote]` |
+| Back link (dropped) | `[role~=doc-backlink]`, `a.footnote-back`, `a.footnote-backref`, `a.reversefootnote`, `a[data-footnote-backref]` |
+
+A prepass (`findNotes`) finds the notes and counts the references to each from outside the notes sections. At the first reference the note's content is converted into a Word footnote, in the footnote text style; the reference's own text is dropped, since Word numbers footnotes itself in the order of their references, which is the order they are created in. A later reference to the same note becomes the number in superscript, linking to a hidden bookmark at the first, since Word cannot show one footnote twice. A reference whose target is not a note is an ordinary link. A reference inside a note is kept as plain text: notes inside notes are flattened.
+
+Notes that are referred to leave the body; a notes section goes when all its notes do, along with its rule and heading. Notes nobody refers to stay where they are, and so does their section. A note referred to only from content that is then hidden (`display: none`) is lost; telling that in the prepass would mean running the cascade twice.
+
+`footnotes.xml` has the separator and continuation separator Word requires (ids -1 and 0, named in `settings.xml`) and its own relationships for links and pictures. The writer shares media files and the bookmark and drawing counters between parts (`pkgState`), and keeps relationships per part.
+
+### Reference documents
+
+`Options.Reference` (CLI `-reference`) takes a `.docx` whose look the output takes on. It is read by `internal/ooxml/reference.go`, the only part of the converter that reads OOXML.
+
+- **Styles.** The output's `styles.xml` is the reference's, with its document defaults, latent styles and all its styles, plus those of our styles it lacks. Styles are matched by type and name, ignoring case, not by id, because a localized Word writes ids such as `berschrift1` for "heading 1" but keeps the name. Paragraphs, runs and tables are written with the reference's ids (`pkgState.sid`). One of ours whose id the reference uses for another style is renamed (`Quote_2`). Ours drop `w:default` where the reference has a default of that type.
+- **Defaults win from the reference.** The body font, colour and size that the page's CSS would put into `docDefaults` are dropped, because a reference is how a caller says what the document should look like. Formatting the CSS puts on particular elements is still written directly; callers who want the reference alone can pass `CSSInlineOnly` or `CSSNone`.
+- **Theme, fonts, lists.** The theme and font table are copied so that theme fonts and colours resolve. The reference's list definitions are kept whole, since its styles may point at them (numbered headings), and ours are numbered after its highest ids.
+- **Headers and footers** of the reference's last section are copied with their relationships, and the section refers to them; `titlePg` and `evenAndOddHeaders` come along when the reference uses first-page or even-page headers. Fields such as `PAGE` keep working. Ids for bookmarks and pictures in our part start above the highest in the copied parts.
+- **Page setup**: size, orientation, margins, header and footer distances and gutter from the reference's last section. `Options.Page` wins over the reference, and the reference over `@page`: the reference is the caller's choice, and a letterhead's margins are made to fit its header.
+- **Copying.** Parts get new names of our own (`header1.xml`, `media/ref1.png`); nothing is copied by the reference's names. A part may relate to pictures and embedded fonts, which are copied, and to external links. A part that relates to anything else (a chart, an embedded object) is left out with a warning, since copying it would leave a relationship dangling. The rest of the reference, including its body text, is not used.
+- **Untrusted input.** The reference comes from the caller, but it may come from anywhere. At most 4096 files, 16 MiB per part and 64 MiB read in all, measured while decompressing rather than taken from the zip's headers, so a zip bomb stops at the limit. Only the parts that are used are read. Each copied part must be well-formed XML; the styles and numbering parts must bind the `w` prefix on their root, because our additions are written with it. List ids above 2^20 are refused so ours stay in range. Anything wrong is an error wrapping `ErrReference`: a caller who passes a reference should hear that it was not used. `FuzzReference` and `FuzzReferenceParts` check that no reference makes the converter panic or write an invalid package.
+
 ### OOXML writing
 
 XML is written directly into a buffer rather than through `encoding/xml`. The schema fixes the order of child elements almost everywhere, and writing by hand makes that order explicit and the writer fast. Characters XML cannot carry are removed. Output is deterministic: the same input and `Options.Created` give identical bytes.
@@ -164,7 +219,7 @@ XML is written directly into a buffer rather than through `encoding/xml`. The sc
 | Structural rules | Package is complete, XML well formed, relationships declared, cells end with a paragraph | `checkPackage` in the tests, also run by the fuzzer |
 | Schema | Parts are valid WordprocessingML | `TestSchema`, needs `xmllint` and the schema (below) |
 | Independent reader | Structure survives a round trip through another DOCX reader | Round-trip test, skips when the reader is not installed |
-| Fuzzing | No panics, always a valid package | `go test -fuzz FuzzConvert .` |
+| Fuzzing | No panics, always a valid package | `go test -fuzz FuzzConvert .`; for reference documents `FuzzReference` (the zip) and `FuzzReferenceParts` (the XML inside it) |
 | Hostile input | No quadratic blow-ups | `TestPathologicalInputs` |
 
 ### Fetching the schema
@@ -186,5 +241,6 @@ Opening the files in Microsoft Word, Google Docs and LibreOffice. Schema validit
 
 ## Roadmap
 
-- **v0.2:** footnotes, syntax highlighting, reference `.docx` (styles, numbering, headers and footers from a user's file), cell padding, table of contents field, `@page` size and margins.
+- **v0.2 (done):** footnotes, syntax highlighting, reference `.docx` (styles, numbering, headers and footers from a user's file), cell padding, table of contents field, `@page` size and margins.
+- **Next:** `@page :first` as a separate first-page setup, footnote numbering formats, endnotes for notes the author marks as such.
 - **Later:** text in the SVG fallback rendering, MathML to OMML, tracked changes from `<ins>`/`<del>`, an HTTP resource loader with limits.

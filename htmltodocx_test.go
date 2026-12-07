@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -159,19 +160,80 @@ func checkPackage(t testing.TB, parts map[string][]byte) {
 	}
 	doc := string(parts["word/document.xml"])
 	rels := string(parts["word/_rels/document.xml.rels"])
-	// Every relationship the document uses must be declared.
-	for _, attr := range []string{`r:id="`, `r:embed="`} {
-		rest := doc
-		for {
-			i := strings.Index(rest, attr)
-			if i < 0 {
-				break
+	// Every relationship a part uses must be declared, and every media
+	// file it points at must exist.
+	checkRels := func(part, rels string) {
+		for _, attr := range []string{`r:id="`, `r:embed="`} {
+			rest := part
+			for {
+				i := strings.Index(rest, attr)
+				if i < 0 {
+					break
+				}
+				rest = rest[i+len(attr):]
+				id := rest[:strings.IndexByte(rest, '"')]
+				j := strings.Index(rels, `Id="`+id+`"`)
+				if j < 0 {
+					t.Fatalf("a part uses undeclared relationship %s", id)
+				}
+				rel := rels[j:]
+				rel = rel[:strings.Index(rel, "/>")]
+				if k := strings.Index(rel, `Target="media/`); k >= 0 {
+					target := rel[k+len(`Target="`):]
+					target = target[:strings.IndexByte(target, '"')]
+					if _, ok := parts["word/"+target]; !ok {
+						t.Fatalf("relationship %s points at missing %s", id, target)
+					}
+				}
 			}
-			rest = rest[i+len(attr):]
-			id := rest[:strings.IndexByte(rest, '"')]
-			if !strings.Contains(rels, `Id="`+id+`"`) {
-				t.Fatalf("document uses undeclared relationship %s", id)
+		}
+	}
+	checkRels(doc, rels)
+	// Parts copied from a reference document, such as headers.
+	for name, data := range parts {
+		dir, base := path.Split(name)
+		if !strings.HasPrefix(name, "word/") || !strings.HasSuffix(name, ".xml") || strings.Contains(name, "_rels/") ||
+			name == "word/document.xml" || name == "word/footnotes.xml" {
+			continue
+		}
+		if r, ok := parts[dir+"_rels/"+base+".rels"]; ok {
+			checkRels(string(data), string(r))
+		} else if strings.Contains(string(data), ` r:id="`) || strings.Contains(string(data), ` r:embed="`) {
+			t.Fatalf("%s uses relationships but has none", name)
+		}
+	}
+	notes, hasNotes := parts["word/footnotes.xml"]
+	if strings.Contains(doc, "<w:footnoteReference") != hasNotes {
+		t.Fatalf("footnote references and footnotes.xml disagree (part present: %v)", hasNotes)
+	}
+	if hasNotes {
+		n := string(notes)
+		checkRels(n, string(parts["word/_rels/footnotes.xml.rels"]))
+		if !strings.Contains(rels, `Target="footnotes.xml"`) ||
+			!strings.Contains(string(parts["[Content_Types].xml"]), `PartName="/word/footnotes.xml"`) {
+			t.Fatal("footnotes.xml is not declared")
+		}
+		if !strings.Contains(n, `w:type="separator" w:id="-1"`) || !strings.Contains(n, `w:type="continuationSeparator" w:id="0"`) ||
+			!strings.Contains(string(parts["word/settings.xml"]), `<w:footnotePr><w:footnote w:id="-1"/><w:footnote w:id="0"/></w:footnotePr>`) {
+			t.Fatal("footnotes.xml lacks the separators")
+		}
+		// Every reference has its footnote, and every footnote one reference.
+		refs := regexp.MustCompile(`<w:footnoteReference w:id="(\d+)"/>`).FindAllStringSubmatch(doc, -1)
+		seen := map[string]bool{}
+		for _, m := range refs {
+			if seen[m[1]] {
+				t.Fatalf("footnote %s is referred to twice", m[1])
 			}
+			seen[m[1]] = true
+			if !strings.Contains(n, `<w:footnote w:id="`+m[1]+`">`) {
+				t.Fatalf("footnote %s is missing", m[1])
+			}
+		}
+		if got := strings.Count(n, `<w:footnote w:id="`); got != len(refs) {
+			t.Fatalf("%d footnotes for %d references", got, len(refs))
+		}
+		if strings.Contains(n, "</w:tbl></w:footnote>") {
+			t.Fatal("a footnote does not end with a paragraph")
 		}
 	}
 	if strings.Contains(doc, "<w:numId") {

@@ -17,19 +17,47 @@ type relationship struct {
 type media struct {
 	data *model.ImageData
 	name string // file name under word/media
-	rid  string
 }
 
-// docWriter builds word/document.xml and collects the relationships and
-// media files it refers to.
-type docWriter struct {
-	b         buf
-	rels      []relationship
-	linkIDs   map[string]string
+// pkgState is what the parts of a package share: media files, and the
+// counters for ids that must be unique across the whole document.
+type pkgState struct {
 	media     []*media
 	mediaByID map[*model.ImageData]*media
 	bookmarks int
 	drawings  int
+
+	tocEntries map[*model.Paragraph]*tocEntry // headings listed in a table of contents
+	tocOrder   []*tocEntry
+
+	// With a reference document: the ids our styles are written with, and
+	// what is added to our list ids to keep them apart from its own.
+	styleMap  map[string]string
+	numOffset int
+	// sectExtra is written into the section properties before the page
+	// size: header and footer references.
+	sectExtra string
+	titlePg   bool
+}
+
+func newPkgState() *pkgState {
+	return &pkgState{mediaByID: map[*model.ImageData]*media{}}
+}
+
+// docWriter builds one part, such as word/document.xml, and collects the
+// relationships it needs.
+type docWriter struct {
+	*pkgState
+	b         buf
+	rels      []relationship
+	linkIDs   map[string]string
+	mediaRIDs map[*media]string
+	// noteMark puts a footnote's mark at the start of the next paragraph.
+	noteMark bool
+}
+
+func newDocWriter(st *pkgState) *docWriter {
+	return &docWriter{pkgState: st, linkIDs: map[string]string{}, mediaRIDs: map[*media]string{}}
 }
 
 func (d *docWriter) addRel(typ, target string, external bool) string {
@@ -42,8 +70,9 @@ func (d *docWriter) document(doc *model.Document, opt Options) {
 	b := &d.b
 	b.s(xmlHeader, `<w:document xmlns:w="`, nsW, `" xmlns:r="`, nsR, `" xmlns:wp="`, nsWP,
 		`" xmlns:a="`, nsA, `" xmlns:pic="`, nsPic, `"><w:body>`)
+	d.tocEntries, d.tocOrder = planTOC(doc)
 	d.blocks(doc.Blocks, false)
-	b.s(`<w:sectPr><w:pgSz w:w="`)
+	b.s(`<w:sectPr>`, d.sectExtra, `<w:pgSz w:w="`)
 	b.i(opt.PageWidth)
 	b.s(`" w:h="`)
 	b.i(opt.PageHeight)
@@ -58,7 +87,17 @@ func (d *docWriter) document(doc *model.Document, opt Options) {
 	b.i(opt.MarginBottom)
 	b.s(`" w:left="`)
 	b.i(opt.MarginLeft)
-	b.s(`" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`)
+	b.s(`" w:header="`)
+	b.i(opt.HeaderDist)
+	b.s(`" w:footer="`)
+	b.i(opt.FooterDist)
+	b.s(`" w:gutter="`)
+	b.i(opt.Gutter)
+	b.s(`"/>`)
+	if d.titlePg {
+		b.s(`<w:titlePg/>`)
+	}
+	b.s(`</w:sectPr></w:body></w:document>`)
 }
 
 func (d *docWriter) blocks(blocks []model.Block, inCell bool) {
@@ -84,6 +123,9 @@ func (d *docWriter) blocks(blocks []model.Block, inCell bool) {
 			}
 			d.table(v)
 			prevTable = true
+		case *model.TOC:
+			d.toc(v)
+			prevTable = false
 		}
 	}
 	// A cell must contain a paragraph, and must end with one. After a
@@ -125,7 +167,7 @@ func (d *docWriter) paragraph(p *model.Paragraph, afterTable bool) {
 	empty := b.Len()
 	if pp.Style != "" {
 		b.s(`<w:pStyle w:val="`)
-		b.esc(pp.Style)
+		b.esc(d.sid(pp.Style))
 		b.s(`"/>`)
 	}
 	if pp.KeepNext {
@@ -138,7 +180,7 @@ func (d *docWriter) paragraph(p *model.Paragraph, afterTable bool) {
 		b.s(`<w:numPr><w:ilvl w:val="`)
 		b.i(pp.Num.Level)
 		b.s(`"/><w:numId w:val="`)
-		b.i(pp.Num.ID)
+		b.i(pp.Num.ID + d.numOffset)
 		b.s(`"/></w:numPr>`)
 	}
 	b.borders("pBdr", pp.Borders)
@@ -212,7 +254,24 @@ func (d *docWriter) paragraph(p *model.Paragraph, afterTable bool) {
 	} else {
 		b.s(`</w:pPr>`)
 	}
+	if d.noteMark {
+		d.footnoteMark()
+		d.noteMark = false
+	}
+	toc := d.tocEntries[p]
+	if toc != nil {
+		d.bookmarks++
+		b.s(`<w:bookmarkStart w:id="`)
+		b.i(d.bookmarks)
+		b.s(`" w:name="`, toc.bookmark, `"/>`)
+	}
+	id := d.bookmarks
 	d.inlines(p.Inlines, false)
+	if toc != nil {
+		b.s(`<w:bookmarkEnd w:id="`)
+		b.i(id)
+		b.s(`"/>`)
+	}
 	b.s(`</w:p>`)
 }
 
@@ -230,6 +289,10 @@ func (d *docWriter) inlines(ins []model.Inline, inLink bool) {
 			b.s(`</w:r>`)
 		case *model.LineBreak:
 			b.s(`<w:r><w:br/></w:r>`)
+		case *model.FootnoteRef:
+			b.s(`<w:r><w:rPr><w:rStyle w:val="`, d.sid(model.StyleFootnoteRef), `"/></w:rPr><w:footnoteReference w:id="`)
+			b.i(v.ID)
+			b.s(`"/></w:r>`)
 		case *model.Bookmark:
 			d.bookmarks++
 			b.s(`<w:bookmarkStart w:id="`)
@@ -312,7 +375,7 @@ func (d *docWriter) runProps(rp *model.RunProps, inLink bool) {
 	empty := b.Len()
 	if style != "" {
 		b.s(`<w:rStyle w:val="`)
-		b.esc(style)
+		b.esc(d.sid(style))
 		b.s(`"/>`)
 	}
 	if font != "" {
@@ -406,16 +469,21 @@ func (d *docWriter) runText(s string) {
 	}
 }
 
-// mediaFor returns the media part for an image, adding it on first use.
-func (d *docWriter) mediaFor(data *model.ImageData) *media {
+// mediaFor returns the media part for an image, adding it to the package
+// on first use, and the id of this part's relationship to it.
+func (d *docWriter) mediaFor(data *model.ImageData) (*media, string) {
 	m := d.mediaByID[data]
 	if m == nil {
 		m = &media{data: data, name: "image" + strconv.Itoa(len(d.media)+1) + "." + data.Ext}
-		m.rid = d.addRel(relImage, "media/"+m.name, false)
 		d.media = append(d.media, m)
 		d.mediaByID[data] = m
 	}
-	return m
+	rid, ok := d.mediaRIDs[m]
+	if !ok {
+		rid = d.addRel(relImage, "media/"+m.name, false)
+		d.mediaRIDs[m] = rid
+	}
+	return m, rid
 }
 
 // svgBlipExt is the extension, from Office 2016, that attaches an SVG part to
@@ -427,10 +495,10 @@ func (d *docWriter) image(img *model.Image) {
 	if img.Data == nil {
 		return
 	}
-	m := d.mediaFor(img.Data)
+	m, rid := d.mediaFor(img.Data)
 	var svgRID string
 	if img.SVG != nil {
-		svgRID = d.mediaFor(img.SVG).rid
+		_, svgRID = d.mediaFor(img.SVG)
 	}
 	d.drawings++
 	b := &d.b
@@ -447,7 +515,7 @@ func (d *docWriter) image(img *model.Image) {
 	b.s(`"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>`,
 		`<a:graphic><a:graphicData uri="`, nsPic, `"><pic:pic><pic:nvPicPr><pic:cNvPr id="`)
 	b.i(d.drawings)
-	b.s(`" name="`, m.name, `"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="`, m.rid)
+	b.s(`" name="`, m.name, `"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="`, rid)
 	if svgRID != "" {
 		b.s(`">`, svgBlipExt, svgRID, `"/></a:ext></a:extLst></a:blip>`)
 	} else {
@@ -489,12 +557,30 @@ func (b *buf) borders(elem string, bs *[4]model.Border) {
 	b.s(`</w:`, elem, `>`)
 }
 
+// margins writes cell margins, leaving out the sides that are -1 (the
+// table's or the style's), and the element altogether if all are.
+func (b *buf) margins(elem string, m *[4]int) {
+	if m == nil || *m == model.NoMargins {
+		return
+	}
+	b.s(`<w:`, elem, `>`)
+	for i, name := range sideNames {
+		if m[i] < 0 {
+			continue
+		}
+		b.s(`<w:`, name, ` w:w="`)
+		b.i(m[i])
+		b.s(`" w:type="dxa"/>`)
+	}
+	b.s(`</w:`, elem, `>`)
+}
+
 func (d *docWriter) table(t *model.Table) {
 	b := &d.b
 	b.s(`<w:tbl><w:tblPr>`)
 	if t.Style != "" {
 		b.s(`<w:tblStyle w:val="`)
-		b.esc(t.Style)
+		b.esc(d.sid(t.Style))
 		b.s(`"/>`)
 	}
 	if t.Width > 0 {
@@ -516,13 +602,7 @@ func (d *docWriter) table(t *model.Table) {
 	if t.Fixed {
 		b.s(`<w:tblLayout w:type="fixed"/>`)
 	}
-	if m := t.CellMargin; m > 0 {
-		b.s(`<w:tblCellMar><w:left w:w="`)
-		b.i(m)
-		b.s(`" w:type="dxa"/><w:right w:w="`)
-		b.i(m)
-		b.s(`" w:type="dxa"/></w:tblCellMar>`)
-	}
+	b.margins("tblCellMar", t.CellMargins)
 	b.s(`</w:tblPr><w:tblGrid>`)
 	for _, w := range t.Cols {
 		b.s(`<w:gridCol w:w="`)
@@ -561,15 +641,7 @@ func (d *docWriter) table(t *model.Table) {
 			if cell.Shade != "" {
 				b.s(`<w:shd w:val="clear" w:color="auto" w:fill="`, cell.Shade, `"/>`)
 			}
-			if m := cell.Margins; m != nil {
-				b.s(`<w:tcMar>`)
-				for i, name := range sideNames {
-					b.s(`<w:`, name, ` w:w="`)
-					b.i(m[i])
-					b.s(`" w:type="dxa"/>`)
-				}
-				b.s(`</w:tcMar>`)
-			}
+			b.margins("tcMar", cell.Margins)
 			if cell.VAlign != "" {
 				b.s(`<w:vAlign w:val="`, cell.VAlign, `"/>`)
 			}

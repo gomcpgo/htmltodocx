@@ -19,23 +19,104 @@ type Options struct {
 	MarginRight  int
 	MarginBottom int
 	MarginLeft   int
-	Created      time.Time
+	// HeaderDist and FooterDist are the distances of the header and the
+	// footer from the edge of the page; both 0 means the default.
+	HeaderDist, FooterDist int
+	Gutter                 int
+	// Reference, if set, is a reference document whose styles, headers
+	// and other parts the output takes on.
+	Reference *Reference
+	Created   time.Time
 }
 
 // Write writes doc to w as a .docx package.
 func Write(w io.Writer, doc *model.Document, opt Options) error {
-	d := &docWriter{
-		linkIDs:   map[string]string{},
-		mediaByID: map[*model.ImageData]*media{},
+	ref := opt.Reference
+	if opt.HeaderDist == 0 && opt.FooterDist == 0 {
+		opt.HeaderDist, opt.FooterDist = 708, 708
 	}
+	state := newPkgState()
+	d := newDocWriter(state)
 	// Fixed relationships come first so their IDs are stable.
 	d.addRel(relStyles, "styles.xml", false)
 	d.addRel(relSettings, "settings.xml", false)
+
+	styles := stylesXML(doc)
 	hasNums := len(doc.Nums) > 0
+	var numbering []byte
+	var extra []part // parts copied from the reference
+	evenOdd := false
+	if ref != nil {
+		if ref.Styles != nil {
+			merged, idMap, err := mergeStyles(ref.Styles, styles)
+			if err != nil {
+				return err
+			}
+			styles, state.styleMap = merged, idMap
+		}
+		if ref.numParts != nil {
+			state.numOffset = ref.numMax
+			abs, nums := numberingParts(doc.Nums, ref.numAbs, ref.numMax)
+			numbering = mergeNumbering(ref.numParts, abs, nums)
+			hasNums = true
+			extra = append(extra, relsPart("numbering.xml", ref.Numbering.rels)...)
+		}
+		// Ids in the copied headers stay unique.
+		state.drawings, state.bookmarks = ref.maxDraw, ref.maxBkmk
+		copyPart := func(p *refPart, typ, ct string) string {
+			extra = append(extra, part{name: "word/" + p.name, data: p.data, contentType: ct})
+			extra = append(extra, relsPart(p.name, p.rels)...)
+			return d.addRel(typ, p.name, false)
+		}
+		if ref.Theme != nil {
+			copyPart(ref.Theme, relTheme, ctTheme)
+		}
+		if ref.FontTable != nil {
+			copyPart(ref.FontTable, relFontTable, ctFontTable)
+		}
+		var sect buf
+		for _, h := range ref.HdrFtr {
+			kind, typ, ct := "header", relHeader, ctHeader
+			if h.footer {
+				kind, typ, ct = "footer", relFooter, ctFooter
+			}
+			rid := copyPart(h.part, typ, ct)
+			sect.s(`<w:`, kind, `Reference w:type="`, h.typ, `" r:id="`, rid, `"/>`)
+			if h.typ == "even" {
+				evenOdd = ref.EvenOdd
+			}
+		}
+		state.sectExtra = string(sect.Bytes())
+		state.titlePg = ref.TitlePg && len(ref.HdrFtr) > 0
+		for _, f := range ref.files {
+			extra = append(extra, part{name: "word/" + f.name, data: f.data, ext: f.ext, stored: true})
+		}
+	}
+	if hasNums && numbering == nil {
+		abs, nums := numberingParts(doc.Nums, 0, 0)
+		var b buf
+		b.s(xmlHeader, `<w:numbering xmlns:w="`, nsW, `">`, string(abs), string(nums), `</w:numbering>`)
+		numbering = b.Bytes()
+	}
 	if hasNums {
 		d.addRel(relNumbering, "numbering.xml", false)
 	}
+	hasNotes := len(doc.Footnotes) > 0
+	if hasNotes {
+		d.addRel(relFootnotes, "footnotes.xml", false)
+	}
 	d.document(doc, opt)
+	// The footnotes are written after the document, which numbers the
+	// bookmarks and pictures they share ids with.
+	if hasNotes {
+		fw := newDocWriter(state)
+		fw.footnotes(doc.Footnotes)
+		extra = append(extra, part{name: "word/footnotes.xml", data: fw.b.Bytes(), contentType: ctFootnotes})
+		extra = append(extra, relsPart("footnotes.xml", fw.rels)...)
+	}
+	if hasNums {
+		extra = append(extra, part{name: "word/numbering.xml", data: numbering, contentType: ctNumbering})
+	}
 
 	zw := zip.NewWriter(w)
 	created := opt.Created.UTC()
@@ -51,12 +132,12 @@ func Write(w io.Writer, doc *model.Document, opt Options) error {
 		name string
 		data []byte
 	}{
-		{"[Content_Types].xml", contentTypes(d, hasNums)},
+		{"[Content_Types].xml", contentTypes(state, extra)},
 		{"_rels/.rels", packageRels()},
 		{"word/document.xml", d.b.Bytes()},
 		{"word/_rels/document.xml.rels", documentRels(d.rels)},
-		{"word/styles.xml", stylesXML(doc)},
-		{"word/settings.xml", settingsXML()},
+		{"word/styles.xml", styles},
+		{"word/settings.xml", settingsXML(hasNotes, evenOdd)},
 		{"docProps/core.xml", coreXML(&doc.Meta, created)},
 		{"docProps/app.xml", appXML()},
 	}
@@ -65,13 +146,16 @@ func Write(w io.Writer, doc *model.Document, opt Options) error {
 			return err
 		}
 	}
-	if hasNums {
-		if err := add("word/numbering.xml", numberingXML(doc.Nums), zip.Deflate); err != nil {
+	for _, p := range extra {
+		method := uint16(zip.Deflate)
+		if p.stored {
+			method = zip.Store
+		}
+		if err := add(p.name, p.data, method); err != nil {
 			return err
 		}
 	}
-	for _, m := range d.media {
-		// Images are already compressed.
+	for _, m := range state.media {
 		if err := add("word/media/"+m.name, m.data.Bytes, zip.Store); err != nil {
 			return err
 		}
@@ -79,24 +163,59 @@ func Write(w io.Writer, doc *model.Document, opt Options) error {
 	return zw.Close()
 }
 
-func contentTypes(d *docWriter, hasNums bool) []byte {
+// part is a part of the package beyond the fixed ones. A part with a
+// content type gets an override; one with an extension instead is a file
+// such as a picture, whose type goes by its extension.
+type part struct {
+	name        string
+	data        []byte
+	contentType string
+	ext         string
+	stored      bool // already compressed, such as a picture
+}
+
+const (
+	ctNumbering = "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"
+	ctFootnotes = "application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"
+)
+
+// relsPart returns the relationships part of a part under word/, if it has
+// any relationships.
+func relsPart(name string, rels []relationship) []part {
+	if len(rels) == 0 {
+		return nil
+	}
+	return []part{{name: "word/" + relsName(name), data: documentRels(rels)}}
+}
+
+func contentTypes(d *pkgState, extra []part) []byte {
 	var b buf
 	b.s(xmlHeader, `<Types xmlns="`, nsContentTypes, `">`,
 		`<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>`,
 		`<Default Extension="xml" ContentType="application/xml"/>`)
 	seen := map[string]bool{}
+	def := func(ext, ct string) {
+		if !seen[ext] {
+			seen[ext] = true
+			b.s(`<Default Extension="`, ext, `" ContentType="`, ct, `"/>`)
+		}
+	}
 	for _, m := range d.media {
-		if !seen[m.data.Ext] {
-			seen[m.data.Ext] = true
-			b.s(`<Default Extension="`, m.data.Ext, `" ContentType="`, m.data.ContentType, `"/>`)
+		def(m.data.Ext, m.data.ContentType)
+	}
+	for _, p := range extra {
+		if p.ext != "" {
+			def(p.ext, copiedContentTypes[p.ext])
 		}
 	}
 	const wml = "application/vnd.openxmlformats-officedocument.wordprocessingml."
 	b.s(`<Override PartName="/word/document.xml" ContentType="`, wml, `document.main+xml"/>`,
 		`<Override PartName="/word/styles.xml" ContentType="`, wml, `styles+xml"/>`,
 		`<Override PartName="/word/settings.xml" ContentType="`, wml, `settings+xml"/>`)
-	if hasNums {
-		b.s(`<Override PartName="/word/numbering.xml" ContentType="`, wml, `numbering+xml"/>`)
+	for _, p := range extra {
+		if p.contentType != "" {
+			b.s(`<Override PartName="/`, p.name, `" ContentType="`, p.contentType, `"/>`)
+		}
 	}
 	b.s(`<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>`,
 		`<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>`,
@@ -130,14 +249,20 @@ func documentRels(rels []relationship) []byte {
 	return b.Bytes()
 }
 
-func settingsXML() []byte {
+func settingsXML(hasNotes, evenOdd bool) []byte {
 	var b buf
 	b.s(xmlHeader, `<w:settings xmlns:w="`, nsW, `">`,
 		`<w:zoom w:percent="100"/>`,
-		`<w:defaultTabStop w:val="720"/>`,
-		`<w:characterSpacingControl w:val="doNotCompress"/>`,
-		// Without this Word opens the file in compatibility mode.
-		`<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>`,
+		`<w:defaultTabStop w:val="720"/>`)
+	if evenOdd {
+		b.s(`<w:evenAndOddHeaders/>`)
+	}
+	b.s(`<w:characterSpacingControl w:val="doNotCompress"/>`)
+	if hasNotes {
+		b.s(`<w:footnotePr><w:footnote w:id="-1"/><w:footnote w:id="0"/></w:footnotePr>`)
+	}
+	// Without this Word opens the file in compatibility mode.
+	b.s(`<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>`,
 		`</w:settings>`)
 	return b.Bytes()
 }
@@ -182,9 +307,11 @@ func appXML() []byte {
 
 var bulletGlyphs = [3]string{"•", "◦", "▪"} // bullet, white bullet, small square
 
-func numberingXML(nums []model.NumDef) []byte {
+// numberingParts writes the abstract numbering definitions and the
+// numbering instances of the document's lists, with absOff added to the
+// abstract ids and numOff to the instance ids.
+func numberingParts(nums []model.NumDef, absOff, numOff int) (abstracts, instances []byte) {
 	var b buf
-	b.s(xmlHeader, `<w:numbering xmlns:w="`, nsW, `">`)
 	// One abstract definition per format; every list instance refers to one
 	// and restarts its own counter.
 	abstract := map[model.NumFormat]int{}
@@ -195,7 +322,7 @@ func numberingXML(nums []model.NumDef) []byte {
 		id := len(abstract)
 		abstract[n.Format] = id
 		b.s(`<w:abstractNum w:abstractNumId="`)
-		b.i(id)
+		b.i(id + absOff)
 		b.s(`"><w:multiLevelType w:val="hybridMultilevel"/>`)
 		for lvl := 0; lvl <= model.MaxListLevel; lvl++ {
 			numFmt, text := string(n.Format), "%"+strconv.Itoa(lvl+1)+"."
@@ -220,11 +347,13 @@ func numberingXML(nums []model.NumDef) []byte {
 		}
 		b.s(`</w:abstractNum>`)
 	}
+	abstracts = b.Bytes()
+	b = buf{} // abstracts keeps the bytes written so far
 	for _, n := range nums {
 		b.s(`<w:num w:numId="`)
-		b.i(n.ID)
+		b.i(n.ID + numOff)
 		b.s(`"><w:abstractNumId w:val="`)
-		b.i(abstract[n.Format])
+		b.i(abstract[n.Format] + absOff)
 		b.s(`"/>`)
 		if n.Format.Ordered() {
 			b.s(`<w:lvlOverride w:ilvl="`)
@@ -235,8 +364,7 @@ func numberingXML(nums []model.NumDef) []byte {
 		}
 		b.s(`</w:num>`)
 	}
-	b.s(`</w:numbering>`)
-	return b.Bytes()
+	return abstracts, b.Bytes()
 }
 
 // ---- styles ----
@@ -375,6 +503,12 @@ func stylesXML(doc *model.Document) []byte {
 		`<w:insideV w:val="single" w:sz="4" w:space="0" w:color="A6A6A6"/>`,
 		`</w:tblBorders></w:tblPr></w:style>`,
 	)
+	if tocLevels(doc) > 0 {
+		tocStylesXML(&b)
+	}
+	if len(doc.Footnotes) > 0 {
+		footnoteStylesXML(&b, caption)
+	}
 	b.s(`</w:styles>`)
 	return b.Bytes()
 }

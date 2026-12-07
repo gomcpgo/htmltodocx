@@ -35,6 +35,14 @@ type Options struct {
 	Warn       func(code, message string)
 	TextWidth  int // width of the text area, twips
 	TextHeight int // height of the text area, twips
+	// Page, if set, is called once the stylesheets are read, with what
+	// their @page rules ask for. It settles the page setup and returns the
+	// text area, which replaces TextWidth and TextHeight.
+	Page func(model.PageCSS) (textWidth, textHeight int)
+	// TOCLevels, if more than 0, adds a table of contents listing headings
+	// of levels 1 to TOCLevels: in place of the first element marked
+	// role="doc-toc", or else at the start.
+	TOCLevels int
 }
 
 // maxDepth bounds recursion. The HTML parser already refuses documents nested
@@ -60,6 +68,7 @@ const (
 	itemImage
 	itemBookmark
 	itemTab
+	itemNoteRef
 )
 
 type item struct {
@@ -69,6 +78,7 @@ type item struct {
 	rp   model.RunProps
 	link *linkRef
 	img  *model.Image
+	note int // footnote id, for itemNoteRef
 }
 
 type paraBuilder struct {
@@ -120,7 +130,14 @@ type conv struct {
 	para             *paraBuilder
 	pendingNum       *pendingNum
 	pendingBookmarks []string
-	pendingBreak     bool
+	tocPlaced        bool // the table of contents has replaced a marker
+	// notes are the footnotes that references point at, by id; notesGone
+	// holds the notes and notes sections that leave the body.
+	notes        map[string]*noteInfo
+	notesGone    map[*html.Node]bool
+	noteRefs     map[*html.Node]*noteInfo // footnote references, with their notes
+	inNote       bool                     // converting a footnote's text
+	pendingBreak bool
 	// spaceBefore says that a browser would leave space between the block
 	// written last and the next one: a margin, or a flex or grid row gap.
 	spaceBefore bool
@@ -169,6 +186,11 @@ func Convert(ctx context.Context, root *html.Node, opt Options) (*model.Document
 	}
 	c.sink = &c.doc.Blocks
 	c.prepass(root)
+	c.findNotes(root)
+	if opt.Page != nil {
+		c.opt.TextWidth, c.opt.TextHeight = opt.Page(c.pageCSS())
+		opt = c.opt
+	}
 
 	bc := bctx{
 		st:        style{emPt: model.BaseSizePt},
@@ -177,6 +199,9 @@ func Convert(ctx context.Context, root *html.Node, opt Options) (*model.Document
 	}
 	c.children(root, bc)
 	c.flushPara()
+	if opt.TOCLevels > 0 && !c.tocPlaced {
+		c.doc.Blocks = append([]model.Block{&model.TOC{Levels: opt.TOCLevels}}, c.doc.Blocks...)
+	}
 	if len(c.pendingBookmarks) > 0 {
 		c.ensurePara(&bc)
 		c.para.force = true
@@ -282,7 +307,7 @@ func (c *conv) prepass(root *html.Node) {
 			if name := attr(n, "name"); name != "" {
 				c.ids[name] = true
 			}
-			if href := strings.TrimSpace(attr(n, "href")); len(href) > 1 && href[0] == '#' {
+			if href := strings.TrimSpace(attr(n, "href")); len(href) > 1 && href[0] == '#' && !isBackLink(n) {
 				c.refs[fragmentID(href)] = true
 			}
 		case "style":
@@ -407,6 +432,17 @@ func (c *conv) element(n *html.Node, bc bctx) {
 	if tag == "dialog" && !hasAttr(n, "open") {
 		return
 	}
+	if c.notesGone[n] && !c.inNote {
+		return // a footnote, or a section of them, that moved to the footnotes
+	}
+	if c.opt.TOCLevels > 0 && !c.tocPlaced && isTOCMarker(n) {
+		// The table of contents replaces the page's own, once.
+		c.tocPlaced = true
+		c.flushCarry(&bc)
+		c.flushPara()
+		*c.sink = append(*c.sink, &model.TOC{Levels: c.opt.TOCLevels})
+		return
+	}
 	bc.depth++
 	if bc.depth > maxDepth {
 		c.warn("depth", "content nested too deeply was reduced to plain text")
@@ -454,6 +490,13 @@ func (c *conv) element(n *html.Node, bc bctx) {
 		bc.keepNext = false
 		c.block(n, bc, st, bx, blockOpts{style: model.StyleCaption})
 	case "a":
+		if isBackLink(n) {
+			return
+		}
+		if ni := c.noteRefs[n]; ni != nil && !c.inNote {
+			c.noteRef(n, ni, bc, st)
+			return
+		}
 		if name := attr(n, "name"); name != "" && c.refs[name] {
 			c.bookmark(name)
 		}
@@ -1168,6 +1211,9 @@ func (c *conv) flushPara() {
 			content = true
 		case itemBookmark:
 			in = &model.Bookmark{Name: string(it.text)}
+		case itemNoteRef:
+			in = &model.FootnoteRef{ID: it.note}
+			content = true
 		}
 		if it.kind != itemBookmark && it.link != curRef {
 			cur, curRef = nil, it.link
@@ -1359,7 +1405,7 @@ func (c *conv) list(n *html.Node, bc bctx, st style, bx box) {
 }
 
 func (c *conv) listItem(n *html.Node, bc bctx, numID, level int) {
-	if hasAttr(n, "hidden") {
+	if hasAttr(n, "hidden") || (c.notesGone[n] && !c.inNote) {
 		return
 	}
 	st, bx := c.computeStyle(n, &bc.st)
@@ -1401,4 +1447,16 @@ func (c *conv) listItem(n *html.Node, bc bctx, numID, level int) {
 		c.forcePendingNum(&bc)
 	}
 	c.pendingNum = nil
+}
+
+// isTOCMarker reports whether an element marks where the table of contents
+// goes: any element with the ARIA role doc-toc, which is how generators such
+// as pandoc mark the contents they write themselves.
+func isTOCMarker(n *html.Node) bool {
+	for _, r := range strings.Fields(strings.ToLower(attr(n, "role"))) {
+		if r == "doc-toc" {
+			return true
+		}
+	}
+	return false
 }

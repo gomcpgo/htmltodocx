@@ -254,3 +254,30 @@ func TestMediaMatches(t *testing.T) {
 		}
 	}
 }
+
+func TestPageDecls(t *testing.T) {
+	s := NewStylesheet()
+	s.Add(`@page { size: A4; @top-left { content: "a" } margin: 1in } @page :first { margin: 0 }
+	@page wide { size: landscape } p { color: red } @media print { @page { margin-top: 2cm } }`)
+	var got []string
+	for _, d := range s.PageDecls() {
+		got = append(got, d.Prop+"="+d.Value)
+	}
+	want := "size=A4 margin=1in margin-top=2cm"
+	if strings.Join(got, " ") != want {
+		t.Errorf("got %q, want %q", strings.Join(got, " "), want)
+	}
+	if s.PageRulesSkipped() != 2 {
+		t.Errorf("skipped %d rules, want 2", s.PageRulesSkipped())
+	}
+	if s.Len() != 1 {
+		t.Errorf("the p rule should still be parsed: %d rules", s.Len())
+	}
+}
+
+func TestStripBlocksIsLinear(t *testing.T) {
+	body := strings.Repeat("@x{a:b}", 200000)
+	if got := stripBlocks(body); strings.Contains(got, "{") {
+		t.Errorf("blocks left in %q", got[:40])
+	}
+}
