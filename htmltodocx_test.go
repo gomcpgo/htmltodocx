@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -1803,28 +1804,58 @@ func TestSchema(t *testing.T) {
 	if _, err := os.Stat(schema); err != nil {
 		t.Skip("ECMA-376 schema not found in oracle/xsd")
 	}
-	dir := t.TempDir()
-	var files []string
+	type input struct {
+		name, html string
+		opts       *Options
+		// Parts copied unchanged from a reference document are its author's
+		// responsibility, not ours, so they are not validated.
+		copied []string
+	}
+	var inputs []input
 	for _, file := range testdataFiles(t) {
 		src, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
 		}
-		parts := convert(t, string(src), &Options{Resources: DirLoader("testdata")})
-		base := strings.TrimSuffix(filepath.Base(file), ".html")
-		for _, part := range []string{"document", "styles", "numbering", "settings"} {
-			data, ok := parts["word/"+part+".xml"]
-			if !ok {
+		inputs = append(inputs, input{name: strings.TrimSuffix(filepath.Base(file), ".html"), html: string(src),
+			opts: &Options{Resources: DirLoader("testdata")}})
+	}
+	inputs = append(inputs,
+		input{name: "notes-toc", opts: &Options{TOC: true}, html: `<style>@page { size: letter landscape; margin: 1in 2cm }
+td, th { padding: 6px 12px }</style>
+<h1>One</h1><p>Text<a href="#fn1" class="footnote-ref" id="fnref1" role="doc-noteref"><sup>1</sup></a> more.</p>
+<h2>Two</h2><table><tr><th>A</th><td style="padding: 2px">1</td></tr></table>
+<pre><code class="hljs language-go"><span class="hljs-keyword">func</span> <span class="hljs-title function_">main</span>()</code></pre>
+<section class="footnotes" role="doc-endnotes"><hr><ol><li id="fn1"><p>The <em>note</em> with <a href="https://example.com/">a link</a>.` +
+			`<a href="#fnref1" role="doc-backlink">↩︎</a></p></li></ol></section>`},
+		input{name: "reference", html: refHTML, opts: &Options{Reference: refDocx(t), TOC: true},
+			copied: []string{"header1.xml", "footer2.xml", "fontTable.xml"}},
+	)
+	dir := t.TempDir()
+	var files []string
+	for _, in := range inputs {
+		parts := convert(t, in.html, in.opts)
+		// Every WordprocessingML part: document, styles, numbering, settings,
+		// footnotes, and headers and footers when there are any.
+		for part, data := range parts {
+			rest, ok := strings.CutPrefix(part, "word/")
+			if !ok || !strings.HasSuffix(rest, ".xml") || strings.Contains(rest, "/") || slices.Contains(in.copied, rest) {
 				continue
 			}
-			name := filepath.Join(dir, base+"-"+part+".xml")
+			name := filepath.Join(dir, in.name+"-"+rest)
 			if err := os.WriteFile(name, data, 0o644); err != nil {
 				t.Fatal(err)
 			}
 			files = append(files, name)
 		}
 	}
-	args := append([]string{"--noout", "--schema", schema}, files...)
+	for _, want := range []string{"notes-toc-footnotes.xml", "reference-styles.xml", "reference-numbering.xml"} {
+		if !slices.Contains(files, filepath.Join(dir, want)) {
+			t.Fatalf("%s was not produced, so it is not validated", want)
+		}
+	}
+	// Forward slashes, so xmllint sees one path for wml.xsd when shared-math.xsd imports it.
+	args := append([]string{"--noout", "--schema", filepath.ToSlash(schema)}, files...)
 	if out, err := exec.Command(xmllint, args...).CombinedOutput(); err != nil {
 		var bad []string
 		for _, line := range strings.Split(string(out), "\n") {

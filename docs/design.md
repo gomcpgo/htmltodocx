@@ -235,6 +235,10 @@ unzip OfficeOpenXML-XMLSchema-Transitional.zip
 
 The schema imports the `xml:` namespace without saying where to find it. Add a small `xml.xsd` declaring the `xml:space` and `xml:lang` attributes and point the two imports (in `wml.xsd` and `shared-math.xsd`) at it with `schemaLocation="xml.xsd"`.
 
+`xmllint` comes with libxml2. On Windows, winget has no package for it; MSYS2 does (`pacman -S mingw-w64-ucrt-x86_64-libxml2`, then put `C:\msys64\ucrt64\bin` on `PATH`).
+
+Besides the `testdata` inputs, `TestSchema` validates a document with footnotes, a table of contents, `@page`, cell padding and highlighted code, and one made with a reference document. All the `word/*.xml` parts we write are checked; parts copied unchanged from a reference document are not.
+
 ### Not yet checked automatically
 
 Opening the files in Microsoft Word, Google Docs and LibreOffice. Schema validity and a clean round trip are strong evidence, but they are not the same as Word rendering the file as intended. Do this by hand before a release, and after any change to layout, boxes, tables or images. Check more than one application, because they differ: Word for the web draws paragraph borders only beside each paragraph's text, so a box made of several bordered paragraphs broke apart while Google Docs drew it whole. That is why boxes of more than one paragraph are now tables.
