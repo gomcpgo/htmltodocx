@@ -230,6 +230,14 @@ func (c *conv) table(n *html.Node, bc bctx, st style, bx box) {
 			}
 		}
 	}
+	cellsOff := true
+	for _, r := range rows {
+		for _, cell := range r.cells {
+			if cell.n != nil && !cell.bx.bordersOff() {
+				cellsOff = false
+			}
+		}
+	}
 	borderAttr := strings.TrimSpace(attr(n, "border"))
 	switch {
 	case cssBorders:
@@ -240,7 +248,7 @@ func (c *conv) table(n *html.Node, bc bctx, st style, bx box) {
 				t.Borders[i] = bx.border(i)
 			}
 		}
-	case borderAttr == "0" || (borderAttr == "" && bx.bordersOff()):
+	case borderAttr == "0" || (borderAttr == "" && bx.bordersOff()) || cellsOff:
 		t.Style = model.StyleTablePlain
 	default:
 		t.Style = model.StyleTableGrid
@@ -275,6 +283,8 @@ func (c *conv) table(n *html.Node, bc bctx, st style, bx box) {
 				mc.VAlign = firstNonEmpty(src.bx.valign, src.row.bx.valign)
 				if cssBorders {
 					mc.Borders = cellBorders(src)
+				} else if t.Style == model.StyleTableGrid {
+					mc.Borders = removedBorders(src)
 				}
 				if !uniform {
 					own = cellMargins(&src.bx)
@@ -325,6 +335,23 @@ func (c *conv) heightTwips(bx *box, emPt float64) int {
 
 // maxRowHeight is the largest row height Word offers, in points.
 const maxRowHeight = 1584
+
+// removedBorders gives the sides on which CSS removed a cell's border in a
+// table with a grid, so that the grid is not drawn there.
+func removedBorders(cell *tcell) *[4]model.Border {
+	var b [4]model.Border
+	any := false
+	for i := range b {
+		if cell.bx.borderOff(i) {
+			b[i].Style = model.BorderNil
+			any = true
+		}
+	}
+	if !any {
+		return nil
+	}
+	return &b
+}
 
 func firstNonEmpty(vals ...string) string {
 	for _, v := range vals {

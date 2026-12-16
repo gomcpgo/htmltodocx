@@ -50,6 +50,11 @@ func unzip(t testing.TB, data []byte) map[string][]byte {
 	}
 	parts := map[string][]byte{}
 	for _, f := range zr.File {
+		// A stored entry with its sizes after the data cannot be read in
+		// order, and LibreOffice refuses the whole file.
+		if f.Method == zip.Store && f.Flags&0x8 != 0 {
+			t.Errorf("%s: stored entry with a data descriptor", f.Name)
+		}
 		rc, err := f.Open()
 		if err != nil {
 			t.Fatal(err)
@@ -534,6 +539,48 @@ func TestStructure(t *testing.T) {
 			want: []string{`<w:trPr><w:cantSplit/><w:trHeight w:val="600" w:hRule="atLeast"/><w:tblHeader/></w:trPr>`},
 		},
 		{
+			name:    "cells without borders by a rule on td give a plain table",
+			html:    `<style>td { border: none }</style><table><tr><td>a</td><td>b</td></tr></table>`,
+			want:    []string{`<w:tblStyle w:val="TablePlain"/>`},
+			wantNot: []string{`<w:tcBorders>`},
+		},
+		{
+			name: "cells without borders by inline styles give a plain table",
+			html: `<table><tr><td style="border: none">a</td><td style="border-style: none">b</td></tr></table>`,
+			want: []string{`<w:tblStyle w:val="TablePlain"/>`},
+		},
+		{
+			name: "cells with border 0 give a plain table",
+			html: `<style>td { border: 0 }</style><table><tr><td>a</td></tr></table>`,
+			want: []string{`<w:tblStyle w:val="TablePlain"/>`},
+		},
+		{
+			name: "cells with border-width 0 give a plain table",
+			html: `<style>td { border-width: 0 }</style><table><tr><td>a</td></tr></table>`,
+			want: []string{`<w:tblStyle w:val="TablePlain"/>`},
+		},
+		{
+			name: "a rule that takes away a general border gives a plain table",
+			html: `<style>td { border: 1px solid #000 } .sign td { border: none }</style>` +
+				`<table class="sign"><tr><td>For the client</td><td>For the supplier</td></tr></table>`,
+			want:    []string{`<w:tblStyle w:val="TablePlain"/>`},
+			wantNot: []string{`<w:tcBorders>`},
+		},
+		{
+			name: "a cell without borders in a grid hides the grid around it",
+			html: `<table><tr><td style="border: none">a</td><td>b</td></tr></table>`,
+			want: []string{
+				`<w:tblStyle w:val="TableGrid"/>`,
+				`<w:tcBorders><w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="nil"/><w:right w:val="nil"/></w:tcBorders></w:tcPr><w:p><w:r><w:t>a<`,
+			},
+			wantNot: []string{`</w:tcBorders></w:tcPr><w:p><w:r><w:t>b<`},
+		},
+		{
+			name: "one side without a border in a grid",
+			html: `<table><tr><td style="border-bottom: 0">a</td></tr></table>`,
+			want: []string{`<w:tblStyle w:val="TableGrid"/>`, `<w:tcBorders><w:bottom w:val="nil"/></w:tcBorders>`},
+		},
+		{
 			name: "css cell borders",
 			html: `<table><tr><td style="border-bottom: 1px solid #ff0000">a</td></tr></table>`,
 			want: []string{`<w:tblStyle w:val="TablePlain"/>`, `<w:tcBorders><w:bottom w:val="single" w:sz="6" w:space="0" w:color="FF0000"/></w:tcBorders>`},
@@ -560,8 +607,8 @@ func TestStructure(t *testing.T) {
 				`<table><tr><td>b</td></tr></table><p style="line-height: 2">spaced</p>`,
 			want: []string{
 				`</w:tbl><w:p><w:pPr><w:spacing w:before="160"/></w:pPr>`, `>after<`,
-				`<w:spacing w:line="480" w:lineRule="auto"/>`, `>next<`,
-				`</w:tbl><w:p><w:pPr><w:spacing w:before="160" w:line="480" w:lineRule="auto"/>`, `>spaced<`,
+				`<w:spacing w:line="393" w:lineRule="auto"/>`, `>next<`,
+				`</w:tbl><w:p><w:pPr><w:spacing w:before="160" w:line="393" w:lineRule="auto"/>`, `>spaced<`,
 			},
 		},
 		{
@@ -1387,6 +1434,43 @@ func TestBodyStylesBecomeDefaults(t *testing.T) {
 	}
 }
 
+// A browser multiplies the font size by line-height, and Word multiplies the
+// font's own line height (1.2207 times the size for Calibri), so the value is
+// divided by it.
+func TestLineHeight(t *testing.T) {
+	tests := []struct {
+		name, html, want string
+	}{
+		{"number", `<p style="line-height: 1.5">x</p>`, `w:line="295"`},
+		{"percentage", `<p style="line-height: 150%">x</p>`, `w:line="295"`},
+		{"length", `<p style="line-height: 16.5pt">x</p>`, `w:line="295"`},
+		{"normal is single spacing", `<div style="line-height: 2"><p style="line-height: normal">x</p></div>`, `w:line="240"`},
+		{"another font", `<p style="font-family: Georgia; line-height: 1.5">x</p>`, `w:line="317"`},
+		{"a font not in the table", `<p style="font-family: Foo; line-height: 1.5">x</p>`, `w:line="308"`},
+		{"the font of the paragraph, not of the rule", `<div style="line-height: 1.5"><p style="font-family: Georgia">x</p></div>`, `w:line="317"`},
+		{"code block", `<pre style="line-height: 1.5">x</pre>`, `w:line="318"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := body(t, tt.html, nil); !strings.Contains(got, tt.want) {
+				t.Errorf("missing %s in %s", tt.want, got)
+			}
+		})
+	}
+
+	parts := convert(t, `<body style="font-family: Verdana; line-height: 1.5"><p>x</p></body>`, nil)
+	if !strings.Contains(string(parts["word/styles.xml"]), `<w:spacing w:after="160" w:line="296" w:lineRule="auto"/>`) {
+		t.Errorf("line height on body: want 1.5 / 1.2153 in the document defaults")
+	}
+	if strings.Contains(string(parts["word/document.xml"]), `w:line=`) {
+		t.Errorf("line height on body should not be repeated on paragraphs")
+	}
+	parts = convert(t, `<p>x</p>`, nil)
+	if !strings.Contains(string(parts["word/styles.xml"]), `w:line="264"`) || strings.Contains(string(parts["word/document.xml"]), `w:line=`) {
+		t.Errorf("a document without line-height should keep the default spacing")
+	}
+}
+
 func TestMetadata(t *testing.T) {
 	parts := convert(t, `<html lang="fr"><head><title> A  &amp; B </title><meta name="author" content="Zoë">
 		<meta name="description" content="d"><meta name="keywords" content="k1, k2"></head><body>x</body></html>`, nil)
@@ -1908,6 +1992,7 @@ td, th { padding: 6px 12px }</style>
 		input{name: "pagination", html: `<h2 style="break-after: avoid; letter-spacing: 1px; color: #336699">Title</h2>` +
 			`<p style="break-inside: avoid; break-before: avoid"><b style="letter-spacing: -0.5pt; font-size: 14pt">a</b></p>` +
 			`<table><thead><tr style="height: 30pt; break-inside: avoid"><th>h</th></tr></thead><tr><td height="40">d</td></tr></table>`},
+		input{name: "borders", html: `<table><tr><td style="border: none">a</td><td style="border-bottom: 0">b</td></tr></table>`},
 		input{name: "reference", html: refHTML, opts: &Options{Reference: refDocx(t), TOC: true},
 			copied: []string{"header1.xml", "footer2.xml", "fontTable.xml"}},
 	)

@@ -2,6 +2,7 @@ package ooxml
 
 import (
 	"archive/zip"
+	"hash/crc32"
 	"io"
 	"strconv"
 	"time"
@@ -121,7 +122,27 @@ func Write(w io.Writer, doc *model.Document, opt Options) error {
 	zw := zip.NewWriter(w)
 	created := opt.Created.UTC()
 	add := func(name string, data []byte, method uint16) error {
-		fw, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: method, Modified: created})
+		var fw io.Writer
+		var err error
+		if method == zip.Store {
+			// A stored entry needs its sizes and checksum in front of the
+			// data. CreateHeader writes them after it, in a data descriptor,
+			// and nothing in stored data marks where it ends, so readers
+			// that go through the file in order (LibreOffice) reject it.
+			fh := &zip.FileHeader{
+				Name:               name,
+				Method:             zip.Store,
+				CreatorVersion:     20,
+				ReaderVersion:      20,
+				CRC32:              crc32.ChecksumIEEE(data),
+				CompressedSize64:   uint64(len(data)),
+				UncompressedSize64: uint64(len(data)),
+			}
+			fh.ModifiedDate, fh.ModifiedTime = msDosTime(created)
+			fw, err = zw.CreateRaw(fh)
+		} else {
+			fw, err = zw.CreateHeader(&zip.FileHeader{Name: name, Method: method, Modified: created})
+		}
 		if err != nil {
 			return err
 		}
@@ -161,6 +182,14 @@ func Write(w io.Writer, doc *model.Document, opt Options) error {
 		}
 	}
 	return zw.Close()
+}
+
+// msDosTime returns t as the date and time fields of a zip header, which
+// CreateRaw, unlike CreateHeader, does not fill in from Modified.
+func msDosTime(t time.Time) (date, tm uint16) {
+	date = uint16(t.Day() + int(t.Month())<<5 + (t.Year()-1980)<<9)
+	tm = uint16(t.Second()/2 + t.Minute()<<5 + t.Hour()<<11)
+	return date, tm
 }
 
 // part is a part of the package beyond the fixed ones. A part with a
@@ -369,8 +398,6 @@ func numberingParts(nums []model.NumDef, absOff, numOff int) (abstracts, instanc
 
 // ---- styles ----
 
-const bodyFont = "Calibri"
-
 func halfPt(pt float64) string { return strconv.Itoa(int(pt*2 + 0.5)) }
 
 // stylesXML builds the default stylesheet. It is written for this library
@@ -390,7 +417,7 @@ func stylesXML(doc *model.Document) []byte {
 	base := halfPt(model.BaseSizePt * scale)
 	font := def.Font
 	if font == "" {
-		font = bodyFont
+		font = model.BodyFont
 	}
 	line := def.Line
 	if line == 0 {
@@ -454,7 +481,7 @@ func stylesXML(doc *model.Document) []byte {
 		`<w:style w:type="paragraph" w:styleId="`, model.StyleSourceCode, `"><w:name w:val="Source Code"/>`,
 		`<w:basedOn w:val="Normal"/><w:qFormat/>`,
 		`<w:pPr><w:shd w:val="clear" w:color="auto" w:fill="F5F5F5"/><w:spacing w:line="240" w:lineRule="auto"/></w:pPr>`,
-		`<w:rPr><w:rFonts w:ascii="`, monoFont, `" w:hAnsi="`, monoFont, `" w:eastAsia="`, monoFont, `" w:cs="`, monoFont, `"/>`,
+		`<w:rPr><w:rFonts w:ascii="`, model.MonoFont, `" w:hAnsi="`, model.MonoFont, `" w:eastAsia="`, model.MonoFont, `" w:cs="`, model.MonoFont, `"/>`,
 		`<w:noProof/><w:sz w:val="`, code, `"/><w:szCs w:val="`, code, `"/></w:rPr></w:style>`,
 
 		// Captions of figures and tables.
@@ -475,7 +502,7 @@ func stylesXML(doc *model.Document) []byte {
 
 		// Inline code.
 		`<w:style w:type="character" w:styleId="`, model.StyleVerbatimChar, `"><w:name w:val="Verbatim Char"/>`,
-		`<w:rPr><w:rFonts w:ascii="`, monoFont, `" w:hAnsi="`, monoFont, `" w:eastAsia="`, monoFont, `" w:cs="`, monoFont, `"/>`,
+		`<w:rPr><w:rFonts w:ascii="`, model.MonoFont, `" w:hAnsi="`, model.MonoFont, `" w:eastAsia="`, model.MonoFont, `" w:cs="`, model.MonoFont, `"/>`,
 		`<w:noProof/><w:sz w:val="`, code, `"/><w:szCs w:val="`, code, `"/></w:rPr></w:style>`,
 
 		// Links.
