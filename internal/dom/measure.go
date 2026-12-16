@@ -77,18 +77,13 @@ func (m *lineMeasure) endLine() {
 }
 
 // text adds s, in the given style, to the current line.
-func (m *lineMeasure) text(s string, st *style, rootPt float64) {
+func (m *lineMeasure) text(s string, st *style) {
 	pt := st.emPt
 	bold := st.bold == model.On || st.styleBold
 	if st.caps == model.On {
 		s = strings.ToUpper(s)
 	}
-	spacing := 0.0
-	if st.letterSpacing.Unit != "" {
-		if v, ok := st.letterSpacing.Points(pt, rootPt); ok {
-			spacing = v
-		}
-	}
+	spacing := st.letterSpacing
 	for _, r := range s {
 		if r < utf8.RuneSelf && isCollapsible(byte(r)) {
 			if !m.space && m.line > 0 {
@@ -127,7 +122,7 @@ func (c *conv) contentWidths(n *html.Node, st *style) (minW, maxW int, unsized b
 			visited++
 			switch ch.Type {
 			case html.TextNode:
-				m.text(ch.Data, pst, c.rootPt)
+				m.text(ch.Data, pst)
 			case html.ElementNode:
 				if (ch.Namespace == "" && skipTags[ch.Data]) || hasAttr(ch, "hidden") {
 					continue

@@ -457,6 +457,83 @@ func TestStructure(t *testing.T) {
 			want: []string{`<w:tblStyle w:val="TablePlain"/>`},
 		},
 		{
+			name: "letter-spacing in points, pixels and a negative value",
+			html: `<p><span style="letter-spacing: 2pt">a</span><span style="letter-spacing: 2px">b</span><span style="letter-spacing: -0.5pt">c</span></p>`,
+			want: []string{`<w:spacing w:val="40"/></w:rPr><w:t>a<`, `<w:spacing w:val="30"/></w:rPr><w:t>b<`, `<w:spacing w:val="-10"/></w:rPr><w:t>c<`},
+		},
+		{
+			// em uses the font size of the element that declares it, in
+			// whatever order the declarations come, and children inherit
+			// the result.
+			name: "letter-spacing in em",
+			html: `<p style="letter-spacing: 0.1em; font-size: 20pt">a<span style="font-size: 10pt">b</span></p>`,
+			want: []string{`<w:spacing w:val="40"/><w:sz w:val="40"/><w:szCs w:val="40"/></w:rPr><w:t>a<`,
+				`<w:spacing w:val="40"/><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr><w:t>b<`},
+		},
+		{
+			name: "nested letter-spacing: normal",
+			html: `<p style="letter-spacing: 2pt">a<span style="letter-spacing: normal">b</span></p>`,
+			want: []string{`<w:spacing w:val="40"/></w:rPr><w:t>a<`, `<w:r><w:t>b<`},
+		},
+		{
+			name: "break-inside: avoid keeps a paragraph's lines together",
+			html: `<p style="break-inside: avoid">a</p><p style="page-break-inside: avoid">b</p><p>c</p>`,
+			want: []string{`<w:keepLines/></w:pPr><w:r><w:t>a<`, `<w:keepLines/></w:pPr><w:r><w:t>b<`, `<w:p><w:r><w:t>c<`},
+		},
+		{
+			name: "break-inside: avoid on a block reaches its paragraphs",
+			html: `<div style="break-inside: avoid"><p>a</p><h2>b</h2></div>`,
+			want: []string{`<w:keepLines/></w:pPr><w:r><w:t>a<`, `<w:keepLines/></w:pPr><w:r><w:t>b<`},
+		},
+		{
+			name: "break-after: avoid keeps a paragraph with the next",
+			html: `<p style="break-after: avoid">a</p><p>b</p><h2 style="page-break-after: avoid">c</h2><p>d</p>`,
+			want: []string{`<w:keepNext/></w:pPr><w:r><w:t>a<`, `<w:p><w:r><w:t>b<`,
+				`<w:pStyle w:val="Heading2"/><w:keepNext/></w:pPr><w:r><w:t>c<`},
+		},
+		{
+			name: "break-after: avoid on a block keeps only its last paragraph with the next",
+			html: `<div style="break-after: avoid"><p>a</p><p>b</p></div><p>c</p>`,
+			want: []string{`<w:p><w:r><w:t>a<`, `<w:keepNext/></w:pPr><w:r><w:t>b<`},
+		},
+		{
+			name: "break-before: avoid keeps the paragraph before with it",
+			html: `<p>a</p><p style="break-before: avoid">b</p>`,
+			want: []string{`<w:keepNext/></w:pPr><w:r><w:t>a<`, `<w:p><w:r><w:t>b<`},
+		},
+		{
+			name: "break-inside: avoid on a table row",
+			html: `<table><tr style="break-inside: avoid"><td>a</td></tr><tr><td>b</td></tr></table>`,
+			want: []string{`<w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc>`, `<w:tr><w:tc>`},
+		},
+		{
+			name: "height on a row",
+			html: `<table><tr style="height: 30pt"><td>a</td></tr><tr height="40"><td>b</td></tr></table>`,
+			want: []string{`<w:trPr><w:trHeight w:val="600" w:hRule="atLeast"/></w:trPr><w:tc>`,
+				`<w:trPr><w:trHeight w:val="600" w:hRule="atLeast"/></w:trPr><w:tc>`},
+		},
+		{
+			name: "the largest height on the cells of a row, and the row's own",
+			html: `<table><tr><td style="height: 20pt">a</td><td height="40">b</td></tr>` +
+				`<tr style="height: 10pt"><td style="height: 2em">c</td></tr></table>`,
+			want: []string{`<w:trHeight w:val="600" w:hRule="atLeast"/>`, `<w:trHeight w:val="440" w:hRule="atLeast"/>`},
+		},
+		{
+			name:    "a cell spanning rows does not set their height",
+			html:    `<table><tr><td rowspan="2" style="height: 100pt">a</td><td>b</td></tr><tr><td>c</td></tr></table>`,
+			wantNot: []string{`<w:trHeight`},
+		},
+		{
+			name:    "a percentage height is ignored",
+			html:    `<table><tr style="height: 50%"><td style="height: 10%">a</td></tr></table>`,
+			wantNot: []string{`<w:trHeight`},
+		},
+		{
+			name: "a header row with a height and kept whole",
+			html: `<table><thead><tr style="height: 30pt; break-inside: avoid"><th>h</th></tr></thead><tr><td>d</td></tr></table>`,
+			want: []string{`<w:trPr><w:cantSplit/><w:trHeight w:val="600" w:hRule="atLeast"/><w:tblHeader/></w:trPr>`},
+		},
+		{
 			name: "css cell borders",
 			html: `<table><tr><td style="border-bottom: 1px solid #ff0000">a</td></tr></table>`,
 			want: []string{`<w:tblStyle w:val="TablePlain"/>`, `<w:tcBorders><w:bottom w:val="single" w:sz="6" w:space="0" w:color="FF0000"/></w:tcBorders>`},
@@ -1828,6 +1905,9 @@ td, th { padding: 6px 12px }</style>
 <pre><code class="hljs language-go"><span class="hljs-keyword">func</span> <span class="hljs-title function_">main</span>()</code></pre>
 <section class="footnotes" role="doc-endnotes"><hr><ol><li id="fn1"><p>The <em>note</em> with <a href="https://example.com/">a link</a>.` +
 			`<a href="#fnref1" role="doc-backlink">↩︎</a></p></li></ol></section>`},
+		input{name: "pagination", html: `<h2 style="break-after: avoid; letter-spacing: 1px; color: #336699">Title</h2>` +
+			`<p style="break-inside: avoid; break-before: avoid"><b style="letter-spacing: -0.5pt; font-size: 14pt">a</b></p>` +
+			`<table><thead><tr style="height: 30pt; break-inside: avoid"><th>h</th></tr></thead><tr><td height="40">d</td></tr></table>`},
 		input{name: "reference", html: refHTML, opts: &Options{Reference: refDocx(t), TOC: true},
 			copied: []string{"header1.xml", "footer2.xml", "fontTable.xml"}},
 	)

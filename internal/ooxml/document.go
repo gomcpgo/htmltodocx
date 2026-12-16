@@ -173,6 +173,9 @@ func (d *docWriter) paragraph(p *model.Paragraph, afterTable bool) {
 	if pp.KeepNext {
 		b.s(`<w:keepNext/>`)
 	}
+	if pp.KeepLines {
+		b.s(`<w:keepLines/>`)
+	}
 	if pp.PageBreakBefore {
 		b.s(`<w:pageBreakBefore/>`)
 	}
@@ -399,6 +402,11 @@ func (d *docWriter) runProps(rp *model.RunProps, inLink bool) {
 	if rp.Color != "" {
 		b.s(`<w:color w:val="`, rp.Color, `"/>`)
 	}
+	if rp.Spacing != 0 {
+		b.s(`<w:spacing w:val="`)
+		b.i(rp.Spacing)
+		b.s(`"/>`)
+	}
 	if rp.SizeHalfPt > 0 {
 		b.s(`<w:sz w:val="`)
 		b.i(rp.SizeHalfPt)
@@ -613,8 +621,20 @@ func (d *docWriter) table(t *model.Table) {
 	for i := range t.Rows {
 		row := &t.Rows[i]
 		b.s(`<w:tr>`)
-		if row.Header {
-			b.s(`<w:trPr><w:tblHeader/></w:trPr>`)
+		if row.Header || row.CantSplit || row.Height > 0 {
+			b.s(`<w:trPr>`)
+			if row.CantSplit {
+				b.s(`<w:cantSplit/>`)
+			}
+			if row.Height > 0 {
+				b.s(`<w:trHeight w:val="`)
+				b.i(row.Height)
+				b.s(`" w:hRule="atLeast"/>`)
+			}
+			if row.Header {
+				b.s(`<w:tblHeader/>`)
+			}
+			b.s(`</w:trPr>`)
 		}
 		for j := range row.Cells {
 			cell := &row.Cells[j]
