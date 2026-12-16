@@ -168,6 +168,7 @@ type ParaProps struct {
 	Borders         *[4]Border
 	Tabs            []TabStop // custom tab stops, in increasing position
 	KeepNext        bool
+	KeepLines       bool
 	PageBreakBefore bool
 	Bidi            bool
 	Num             *NumRef
@@ -231,8 +232,10 @@ var NoMargins = [4]int{-1, -1, -1, -1}
 
 // Row is a table row.
 type Row struct {
-	Cells  []Cell
-	Header bool
+	Cells     []Cell
+	Header    bool
+	CantSplit bool
+	Height    int // twips, at least; 0 means automatic
 }
 
 // VMerge states for vertically merged cells.
@@ -350,4 +353,5 @@ type RunProps struct {
 	Vert       int8
 	RTL        bool
 	Lang       string
+	Spacing    int // letter spacing in twentieths of a point
 }
