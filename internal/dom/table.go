@@ -180,7 +180,7 @@ func (c *conv) table(n *html.Node, bc bctx, st style, bx box) {
 
 	// Column widths.
 	avail := max(bc.avail-bc.indent, 1440)
-	t := &model.Table{Indent: bc.indent, Align: bx.tableAlign}
+	t := &model.Table{Indent: bc.indent, Align: bx.tableAlign, BidiVisual: st.rtl}
 	if bx.autoLeft && bx.autoRight {
 		t.Align = "center"
 	}

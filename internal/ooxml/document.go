@@ -588,6 +588,17 @@ func (b *buf) margins(elem string, m *[4]int) {
 	b.s(`</w:`, elem, `>`)
 }
 
+// mirror swaps the left and right sides of a right-to-left table, where Word
+// reads them as the start and the end.
+func mirror[T any](s *[4]T, bidi bool) *[4]T {
+	if s == nil || !bidi {
+		return s
+	}
+	m := *s
+	m[model.Left], m[model.Right] = m[model.Right], m[model.Left]
+	return &m
+}
+
 func (d *docWriter) table(t *model.Table) {
 	b := &d.b
 	b.s(`<w:tbl><w:tblPr>`)
@@ -596,6 +607,9 @@ func (d *docWriter) table(t *model.Table) {
 		b.esc(d.sid(t.Style))
 		b.s(`"/>`)
 	}
+	if t.BidiVisual {
+		b.s(`<w:bidiVisual/>`)
+	}
 	if t.Width > 0 {
 		b.s(`<w:tblW w:w="`)
 		b.i(t.Width)
@@ -603,19 +617,22 @@ func (d *docWriter) table(t *model.Table) {
 	} else {
 		b.s(`<w:tblW w:w="0" w:type="auto"/>`)
 	}
-	if t.Align != "" {
-		b.s(`<w:jc w:val="`, t.Align, `"/>`)
+	if al := t.Align; al != "" {
+		if t.BidiVisual && al == "right" {
+			al = "left"
+		}
+		b.s(`<w:jc w:val="`, al, `"/>`)
 	}
 	if t.Indent > 0 && t.Align == "" {
 		b.s(`<w:tblInd w:w="`)
 		b.i(t.Indent)
 		b.s(`" w:type="dxa"/>`)
 	}
-	b.borders("tblBorders", t.Borders)
+	b.borders("tblBorders", mirror(t.Borders, t.BidiVisual))
 	if t.Fixed {
 		b.s(`<w:tblLayout w:type="fixed"/>`)
 	}
-	b.margins("tblCellMar", t.CellMargins)
+	b.margins("tblCellMar", mirror(t.CellMargins, t.BidiVisual))
 	b.s(`</w:tblPr><w:tblGrid>`)
 	for _, w := range t.Cols {
 		b.s(`<w:gridCol w:w="`)
@@ -650,11 +667,11 @@ func (d *docWriter) table(t *model.Table) {
 			case model.VMergeContinue:
 				b.s(`<w:vMerge/>`)
 			}
-			b.borders("tcBorders", cell.Borders)
+			b.borders("tcBorders", mirror(cell.Borders, t.BidiVisual))
 			if cell.Shade != "" {
 				b.s(`<w:shd w:val="clear" w:color="auto" w:fill="`, cell.Shade, `"/>`)
 			}
-			b.margins("tcMar", cell.Margins)
+			b.margins("tcMar", mirror(cell.Margins, t.BidiVisual))
 			if cell.VAlign != "" {
 				b.s(`<w:vAlign w:val="`, cell.VAlign, `"/>`)
 			}

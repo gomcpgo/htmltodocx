@@ -504,6 +504,67 @@ func TestStructure(t *testing.T) {
 			want: []string{`<w:tblStyle w:val="TableGrid"/>`, `<w:tcBorders><w:bottom w:val="nil"/></w:tcBorders>`},
 		},
 		{
+			name: "border-inline-start on a quote",
+			html: `<blockquote style="border-inline-start: 2pt solid #cccccc"><p>q</p></blockquote>`,
+			want: []string{`<w:pBdr><w:left w:val="single" w:sz="16" w:space="0" w:color="CCCCCC"/></w:pBdr><w:ind w:left="760"/>`},
+		},
+		{
+			// Paragraph borders are physical; the indent that makes room
+			// for one is on the start side.
+			name: "border-inline-start on a right-to-left quote",
+			html: `<blockquote dir="rtl" style="border-inline-start: 2pt solid #cccccc"><p>q</p></blockquote>`,
+			want: []string{`<w:pBdr><w:right w:val="single" w:sz="16" w:space="0" w:color="CCCCCC"/></w:pBdr><w:bidi/><w:ind w:left="760"/>`},
+		},
+		{
+			name: "border-inline and border-block with their parts",
+			html: `<div style="border-inline-width: 1pt 3pt; border-inline-style: solid; border-block-start: 1pt dashed #ff0000">a</div>`,
+			want: []string{`<w:pBdr><w:top w:val="dashed" w:sz="8" w:space="0" w:color="FF0000"/><w:left w:val="single" w:sz="8" w:space="0" w:color="auto"/>` +
+				`<w:right w:val="single" w:sz="24" w:space="0" w:color="auto"/></w:pBdr>`},
+		},
+		{
+			name: "border-inline-start on a box in both directions",
+			html: `<div style="border-inline-start: 2pt solid #ff0000"><p>a</p><p>b</p></div>` +
+				`<div dir="rtl" style="border-inline-start: 2pt solid #0000ff"><p>c</p><p>d</p></div>`,
+			want: []string{`<w:tcBorders><w:left w:val="single" w:sz="16" w:space="0" w:color="FF0000"/></w:tcBorders>`,
+				`<w:bidiVisual/>`, `<w:tcBorders><w:left w:val="single" w:sz="16" w:space="0" w:color="0000FF"/></w:tcBorders>`},
+		},
+		{
+			name: "border-inline-end on a table cell",
+			html: `<table><tr><td style="border-inline-end: 1pt solid #000">a</td></tr></table>`,
+			want: []string{`<w:tcBorders><w:right w:val="single" w:sz="8" w:space="0" w:color="000000"/></w:tcBorders>`},
+		},
+		{
+			// In a right-to-left table Word reads left and right as start
+			// and end, so sides on the page are mirrored in the file.
+			name: "a right-to-left table",
+			html: `<table dir="rtl" align="right"><tr><td style="border-left: 3pt solid #ff0000; border-right: 1pt solid #0000ff; padding-inline-start: 20pt">First</td><td>Second</td></tr></table>`,
+			want: []string{`<w:tblStyle w:val="TablePlain"/><w:bidiVisual/><w:tblW w:w="0" w:type="auto"/><w:jc w:val="left"/>`,
+				`<w:tcBorders><w:left w:val="single" w:sz="8" w:space="0" w:color="0000FF"/><w:right w:val="single" w:sz="24" w:space="0" w:color="FF0000"/></w:tcBorders>`,
+				`<w:tcMar><w:left w:w="400" w:type="dxa"/></w:tcMar>`,
+				`First`, `Second`},
+		},
+		{
+			name: "a table takes its direction from html",
+			html: `<html dir="rtl"><body><table><tr><td>a</td></tr></table></body></html>`,
+			want: []string{`<w:bidiVisual/>`},
+		},
+		{
+			name:    "a right-to-left cell does not turn its table",
+			html:    `<table><tr><td dir="rtl">a</td></tr></table>`,
+			want:    []string{`<w:bidi/>`},
+			wantNot: []string{`<w:bidiVisual/>`},
+		},
+		{
+			name: "a nested table takes its own direction",
+			html: `<table dir="rtl"><tr><td><table dir="ltr"><tr><td>in</td></tr></table></td></tr></table>`,
+			want: []string{`<w:bidiVisual/>`, `<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblW `},
+		},
+		{
+			name: "merged cells in a right-to-left table",
+			html: `<table dir="rtl"><tr><td colspan="2">a</td></tr><tr><td>b</td><td>c</td></tr></table>`,
+			want: []string{`<w:bidiVisual/>`, `<w:gridSpan w:val="2"/>`, `>a<`, `>b<`, `>c<`},
+		},
+		{
 			name: "css cell borders",
 			html: `<table><tr><td style="border-bottom: 1px solid #ff0000">a</td></tr></table>`,
 			want: []string{`<w:tblStyle w:val="TablePlain"/>`, `<w:tcBorders><w:bottom w:val="single" w:sz="6" w:space="0" w:color="FF0000"/></w:tcBorders>`},
@@ -1460,6 +1521,23 @@ func TestMargins(t *testing.T) {
 				`</w:tbl><w:p><w:pPr><w:spacing w:before="160"/></w:pPr><w:r><w:t>z<`},
 		},
 		{
+			name: "margin-right is the right indent",
+			html: `<p style="margin-right: 36pt">a</p>`,
+			want: []string{`<w:ind w:right="720"/>`},
+		},
+		{
+			// Word's left and right indents are the start and end of a
+			// right-to-left paragraph, and CSS left and right are physical.
+			name: "left and right margins of a right-to-left paragraph",
+			html: `<p dir="rtl" style="margin-right: 36pt; margin-left: 18pt">a</p>`,
+			want: []string{`<w:bidi/><w:ind w:left="720" w:right="360"/>`},
+		},
+		{
+			name: "margin-inline-start and margin-inline",
+			html: `<p dir="rtl" style="margin-inline-start: 36pt">a</p><p style="margin-inline: 10pt 20pt">b</p>`,
+			want: []string{`<w:bidi/><w:ind w:left="720"/>`, `<w:ind w:left="200" w:right="400"/>`},
+		},
+		{
 			name: "margins inside a box stay inside it",
 			html: `<p>a</p><div style="margin-top: 20pt; border: 1px solid #000; padding: 4pt"><p style="margin-top: 50pt">box</p></div>`,
 			want: []string{`<w:spacing w:before="240"/>`},
@@ -2040,6 +2118,8 @@ td, th { padding: 6px 12px }</style>
 		input{name: "borders", html: `<table><tr><td style="border: none">a</td><td style="border-bottom: 0">b</td></tr></table>`},
 		input{name: "margins", html: `<p style="margin-bottom: 24pt">a</p><h2 style="margin-top: 0">b</h2>` +
 			`<ul><li>c</li><li style="margin-top: 6pt">d</li></ul><table style="margin-top: 12pt"><tr><td>e</td></tr></table><p>f</p>`},
+		input{name: "rtl", html: `<table dir="rtl" align="right"><tr><td style="border-left: 3pt solid #ff0000; padding-left: 4pt">a</td><td>b</td></tr></table>` +
+			`<p dir="rtl" style="margin-right: 36pt">c</p><blockquote dir="rtl" style="border-inline-start: 2pt solid #cccccc"><p>d</p></blockquote>`},
 		input{name: "reference", html: refHTML, opts: &Options{Reference: refDocx(t), TOC: true},
 			copied: []string{"header1.xml", "footer2.xml", "fontTable.xml"}},
 	)

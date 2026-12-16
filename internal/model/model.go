@@ -267,6 +267,10 @@ type Table struct {
 	// by side; -1 means the table style's. nil means the style's on every
 	// side.
 	CellMargins *[4]int
+	// BidiVisual lays the columns out from right to left, the first on the
+	// right. Indent is then from the right. Borders and margins, of the
+	// table and its cells, stay by their side on the page.
+	BidiVisual bool
 }
 
 // NoMargins is a set of cell margins that are all the table style's.

@@ -596,8 +596,14 @@ type blockOpts struct {
 func (c *conv) enterBlock(bc *bctx, st style, bx box) {
 	bc.st = st
 	bc.align, bc.line, bc.firstLine, bc.bidi = st.align, st.line, st.textIndent, st.rtl
-	if bx.marginLeft > 0 {
-		bc.indent = min(bc.indent+bx.marginLeft, c.opt.TextWidth*2/3)
+	if bx.marginStart > 0 {
+		bc.indent = min(bc.indent+bx.marginStart, c.opt.TextWidth*2/3)
+	}
+	if bx.marginEnd > 0 {
+		// Keep at least an inch for the text.
+		end := min(bx.marginEnd, max(0, bc.avail-bc.indent-1440))
+		bc.indentRight += end
+		bc.avail -= end
 	}
 	shaded := false
 	if bx.bgSet && !(bx.bg == "FFFFFF" && bc.shade == "") {
@@ -653,8 +659,11 @@ func (c *conv) boxBorders(bc *bctx, bx *box, shaded bool) {
 		return
 	}
 	// Keep at least an inch for the text, however deep boxes are nested.
-	bc.indent = min(bc.indent+borderInset(bs[model.Left]), c.opt.TextWidth*2/3, max(bc.indent, bc.avail-1440))
-	right := min(borderInset(bs[model.Right]), max(0, bc.avail-bc.indent-1440))
+	// Paragraph borders are physical and indents are not, so in a
+	// right-to-left paragraph the right border is at the start.
+	start, end := startSide(bc.bidi), endSide(bc.bidi)
+	bc.indent = min(bc.indent+borderInset(bs[start]), c.opt.TextWidth*2/3, max(bc.indent, bc.avail-1440))
+	right := min(borderInset(bs[end]), max(0, bc.avail-bc.indent-1440))
 	bc.indentRight += right
 	bc.avail -= right
 	bc.border = &bs
@@ -791,13 +800,13 @@ func (c *conv) boxBlock(n *html.Node, bc bctx, st style, bx box, o blockOpts) bo
 
 	// The box's place: the margin and the tag's own indent are outside it.
 	indent := bc.indent
-	if bx.marginLeft > 0 {
-		indent = min(indent+bx.marginLeft, c.opt.TextWidth*2/3)
+	if bx.marginStart > 0 {
+		indent = min(indent+bx.marginStart, c.opt.TextWidth*2/3)
 	}
 	if o.indent > 0 {
 		indent = min(indent+o.indent, c.opt.TextWidth*2/3)
 	}
-	width := bc.avail - indent
+	width := bc.avail - indent - min(bx.marginEnd, max(0, bc.avail-indent-1440))
 	explicit := false
 	if bx.hasWidth {
 		if w := c.resolveWidth(bx.width, &st, width); w > 0 && w < width {
@@ -853,9 +862,9 @@ func (c *conv) boxBlock(n *html.Node, bc bctx, st style, bx box, o blockOpts) bo
 	if p, ok := blocks[0].(*model.Paragraph); ok && len(blocks) == 1 && p.Props.Num == nil {
 		// Move the paragraph from the cell's frame to the page's.
 		pp := &p.Props
-		left := indent + borderInset(edges[model.Left])
+		left := indent + borderInset(edges[startSide(st.rtl)])
 		pp.IndentLeft += left
-		pp.IndentRight += bc.indentRight + (bc.avail - indent - width) + borderInset(edges[model.Right])
+		pp.IndentRight += bc.indentRight + (bc.avail - indent - width) + borderInset(edges[endSide(st.rtl)])
 		if len(pp.Tabs) > 0 {
 			tabs := make([]model.TabStop, len(pp.Tabs))
 			for i, t := range pp.Tabs {
@@ -887,11 +896,12 @@ func (c *conv) boxBlock(n *html.Node, bc bctx, st style, bx box, o blockOpts) bo
 		}
 	}
 	t := &model.Table{
-		Cols:   []int{width},
-		Rows:   []model.Row{{Cells: []model.Cell{cell}}},
-		Indent: indent,
-		Width:  width,
-		Fixed:  true,
+		Cols:       []int{width},
+		Rows:       []model.Row{{Cells: []model.Cell{cell}}},
+		Indent:     indent,
+		Width:      width,
+		Fixed:      true,
+		BidiVisual: st.rtl,
 	}
 	if explicit && bx.autoLeft && bx.autoRight {
 		t.Align = "center"
@@ -1396,7 +1406,7 @@ func (c *conv) list(n *html.Node, bc bctx, st style, bx box) {
 	}
 	level := min(bc.listLevel+1, model.MaxListLevel)
 	if bc.listLevel < 0 {
-		bc.listBase = bc.indent + bx.marginLeft
+		bc.listBase = bc.indent + bx.marginStart
 	}
 	bc.listLevel = level
 	bc.st = st
@@ -1451,7 +1461,7 @@ func (c *conv) listItem(n *html.Node, bc bctx, numID, level int) {
 		c.applyCounters(n, n.Parent, &bx)
 	}
 	bc.depth++
-	bx.marginLeft = 0
+	bx.marginStart = 0
 	if c.doc.Nums[numID-1].Format == model.NumNone {
 		// An item without a marker that is a box or a flex or grid
 		// container, such as a card in a list of cards, is laid out like
