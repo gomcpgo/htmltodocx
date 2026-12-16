@@ -31,7 +31,7 @@ Known consequence: a page that removes margins and spaces its text by some means
 
 Where at least one of two neighbouring blocks has a margin from CSS on the side they share:
 
-1. The bottom of the first block is its CSS `margin-bottom`, or else the space after its Word style. The top of the second is its CSS `margin-top`, or else the space before its Word style.
+1. The bottom of the first block combines the CSS `margin-bottom` of every element that ends with it: its own element and the containers around it. Unless its own element sets one, the space after its Word style joins them, standing in for the browser's default margin of that element. The top of the second block is found the same way from `margin-top` and the space before its style. So `.card { margin-bottom: 0 }` around an unstyled paragraph keeps the paragraph's 8pt, as a browser keeps its 1em, while `p { margin-bottom: 0 }` removes it.
 2. The distance is combined from the two as CSS does: the larger one, or with negative margins the largest positive plus the most negative, and never less than zero.
 3. The first paragraph keeps its bottom as its space after (Word cannot write a negative one, so below zero it is 0). The second gets the rest as its space before: the distance minus the first one's space after, and at least zero.
 
@@ -52,7 +52,9 @@ Why this way round, and not the whole distance on one side:
 - Each paragraph's space after is its own margin, so a value equal to the style's is not written at all, and files stay small.
 - Moving a paragraph in Word changes the spacing less than if every gap sat entirely on one side.
 
-The spacing of the Word styles is needed on both sides of the converter, so it lives in `internal/model`, as the font sizes and names do.
+The spacing of the Word styles is needed on both sides of the converter, so it lives in `internal/model`, as the font sizes and names do. With a reference document, whose styles may space paragraphs differently, the converter still counts with the built-in values.
+
+The margins are recorded while the document is converted, and the spacing is written once a list of blocks is complete: the body, a table cell, a box drawn as a table, a footnote (`internal/dom/margins.go`).
 
 Further rules that follow from the same principle:
 

@@ -160,8 +160,11 @@ func (d *docWriter) paragraph(p *model.Paragraph, afterTable bool) {
 	b.s(`<w:p>`)
 	// Headings keep the larger space before that their style gives them, and
 	// an empty paragraph (such as one carrying a section's rule) is already
-	// a line of space.
-	before := afterTable && len(p.Inlines) > 0 && !strings.HasPrefix(pp.Style, model.StyleHeadingPrefix)
+	// a line of space. Spacing from CSS replaces this.
+	before, hasBefore := spaceAfterTable, afterTable && len(p.Inlines) > 0 && !strings.HasPrefix(pp.Style, model.StyleHeadingPrefix)
+	if pp.SpaceBeforeSet {
+		before, hasBefore = pp.SpaceBefore, true
+	}
 	mark := b.Len()
 	b.s(`<w:pPr>`)
 	empty := b.Len()
@@ -199,11 +202,16 @@ func (d *docWriter) paragraph(p *model.Paragraph, afterTable bool) {
 	if pp.Bidi {
 		b.s(`<w:bidi/>`)
 	}
-	if pp.Line > 0 || before {
+	if pp.Line > 0 || hasBefore || pp.SpaceAfterSet {
 		b.s(`<w:spacing`)
-		if before {
+		if hasBefore {
 			b.s(` w:before="`)
-			b.i(spaceAfterTable)
+			b.i(before)
+			b.s(`"`)
+		}
+		if pp.SpaceAfterSet {
+			b.s(` w:after="`)
+			b.i(pp.SpaceAfter)
 			b.s(`"`)
 		}
 		if pp.Line > 0 {
@@ -235,6 +243,9 @@ func (d *docWriter) paragraph(p *model.Paragraph, afterTable bool) {
 			b.s(`"`)
 		}
 		b.s(`/>`)
+	}
+	if pp.NotContextual {
+		b.s(`<w:contextualSpacing w:val="0"/>`)
 	}
 	if al := pp.Align; al != "" {
 		// In a right-to-left paragraph Word reads "left" as the leading

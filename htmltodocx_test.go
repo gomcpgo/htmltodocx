@@ -1360,6 +1360,131 @@ func TestBodyStylesBecomeDefaults(t *testing.T) {
 // A browser multiplies the font size by line-height, and Word multiplies the
 // font's own line height (1.2207 times the size for Calibri), so the value is
 // divided by it.
+// Vertical margins collapse in CSS and add up in Word, so the distance a
+// browser leaves is split into the space after one paragraph and before the
+// next (docs/margins.md). The Normal style leaves 8pt (160) after, and
+// Heading 2 leaves 14pt (280) before.
+func TestMargins(t *testing.T) {
+	tests := []struct {
+		name, html    string
+		want, wantNot []string
+	}{
+		{
+			name:    "without CSS the styles' spacing stays",
+			html:    `<p>a</p><h2>b</h2><p>c</p>`,
+			wantNot: []string{`<w:spacing`},
+		},
+		{
+			name: "margin-top adds what the space after leaves out",
+			html: `<p>a</p><p style="margin-top: 24pt">b</p>`,
+			want: []string{`<w:p><w:r><w:t>a<`, `<w:spacing w:before="320"/></w:pPr><w:r><w:t>b<`},
+		},
+		{
+			name:    "the larger margin wins",
+			html:    `<p style="margin-bottom: 24pt">a</p><p style="margin-top: 12pt">b</p>`,
+			want:    []string{`<w:spacing w:after="480"/></w:pPr><w:r><w:t>a<`, `<w:p><w:r><w:t>b<`},
+			wantNot: []string{`w:before`},
+		},
+		{
+			name: "an explicit zero",
+			html: `<p style="margin-bottom: 0">a</p><p>b</p>`,
+			want: []string{`<w:spacing w:after="0"/></w:pPr><w:r><w:t>a<`, `<w:p><w:r><w:t>b<`},
+		},
+		{
+			name: "a reset is followed",
+			html: `<style>* { margin: 0 }</style><p>a</p><p>b</p>`,
+			want: []string{`<w:spacing w:after="0"/></w:pPr><w:r><w:t>a<`, `<w:spacing w:after="0"/></w:pPr><w:r><w:t>b<`},
+		},
+		{
+			name: "a margin before a heading combines with its style",
+			html: `<p style="margin-bottom: 12pt">a</p><h2>b</h2>`,
+			want: []string{`<w:spacing w:after="240"/></w:pPr><w:r><w:t>a<`, `<w:pStyle w:val="Heading2"/><w:spacing w:before="40"/>`},
+		},
+		{
+			name: "a heading at the top without its space before",
+			html: `<h2 style="margin-top: 0">t</h2>`,
+			want: []string{`<w:pStyle w:val="Heading2"/><w:spacing w:before="0"/>`},
+		},
+		{
+			name:    "a container's zero does not remove its paragraph's spacing",
+			html:    `<div style="margin-bottom: 0"><p>a</p></div><p>b</p>`,
+			wantNot: []string{`<w:spacing`},
+		},
+		{
+			name: "a container's margin collapses with its first child's",
+			html: `<div style="margin-top: 30pt"><p style="margin-top: 10pt">a</p></div>`,
+			want: []string{`<w:spacing w:before="600"/></w:pPr><w:r><w:t>a<`},
+		},
+		{
+			name: "a container's margin goes below its last child",
+			html: `<div style="margin-bottom: 30pt"><p>a</p><p>b</p></div><p>c</p>`,
+			want: []string{`<w:p><w:r><w:t>a<`, `<w:spacing w:after="600"/></w:pPr><w:r><w:t>b<`, `<w:p><w:r><w:t>c<`},
+		},
+		{
+			name:    "a negative margin",
+			html:    `<p style="margin-bottom: 30pt">a</p><p style="margin-top: -10pt">b</p>`,
+			want:    []string{`<w:spacing w:after="400"/></w:pPr><w:r><w:t>a<`},
+			wantNot: []string{`w:before`},
+		},
+		{
+			name: "the margins of an empty element",
+			html: `<p>a</p><div style="margin: 40pt 0"></div><p>b</p>`,
+			want: []string{`<w:spacing w:after="800"/></w:pPr><w:r><w:t>a<`, `<w:p><w:r><w:t>b<`},
+		},
+		{
+			// List paragraphs have contextual spacing, which would hide it.
+			name: "a list item with a margin",
+			html: `<ul><li>a</li><li style="margin-top: 6pt">b</li><li>c</li></ul>`,
+			want: []string{
+				`<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>a<`,
+				`<w:spacing w:before="120" w:after="0"/><w:contextualSpacing w:val="0"/></w:pPr><w:r><w:t>b<`,
+				`<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>c<`,
+			},
+		},
+		{
+			name: "a list's margin goes on its first item",
+			html: `<p>a</p><ul style="margin-top: 20pt"><li>x</li></ul>`,
+			want: []string{`<w:spacing w:before="240" w:after="160"/><w:contextualSpacing w:val="0"/></w:pPr><w:r><w:t>x<`},
+		},
+		{
+			// Word has no spacing on a table, and the margin replaces the
+			// 8pt that a paragraph after a table gets.
+			name: "a table's margins go on the paragraphs around it",
+			html: `<p>a</p><table style="margin: 20pt 0 30pt"><tr><td>x</td></tr></table><p>b</p>`,
+			want: []string{`<w:spacing w:after="400"/></w:pPr><w:r><w:t>a<`, `</w:tbl><w:p><w:pPr><w:spacing w:before="600"/></w:pPr><w:r><w:t>b<`},
+		},
+		{
+			name: "margins inside a table cell stay inside it",
+			html: `<table><tr><td><p style="margin: 0">x</p><p>y</p></td></tr></table><p>z</p>`,
+			want: []string{`<w:spacing w:after="0"/></w:pPr><w:r><w:t>x<`, `<w:p><w:r><w:t>y<`,
+				`</w:tbl><w:p><w:pPr><w:spacing w:before="160"/></w:pPr><w:r><w:t>z<`},
+		},
+		{
+			name: "margins inside a box stay inside it",
+			html: `<p>a</p><div style="margin-top: 20pt; border: 1px solid #000; padding: 4pt"><p style="margin-top: 50pt">box</p></div>`,
+			want: []string{`<w:spacing w:before="240"/>`},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := body(t, tt.html, nil)
+			pos := 0
+			for _, w := range tt.want {
+				i := strings.Index(got[pos:], w)
+				if i < 0 {
+					t.Fatalf("missing (or out of order) %q in:\n%s", w, got)
+				}
+				pos += i + len(w)
+			}
+			for _, w := range tt.wantNot {
+				if strings.Contains(got, w) {
+					t.Errorf("unexpected %q in:\n%s", w, got)
+				}
+			}
+		})
+	}
+}
+
 func TestLineHeight(t *testing.T) {
 	tests := []struct {
 		name, html, want string
@@ -1913,6 +2038,8 @@ td, th { padding: 6px 12px }</style>
 <section class="footnotes" role="doc-endnotes"><hr><ol><li id="fn1"><p>The <em>note</em> with <a href="https://example.com/">a link</a>.` +
 			`<a href="#fnref1" role="doc-backlink">↩︎</a></p></li></ol></section>`},
 		input{name: "borders", html: `<table><tr><td style="border: none">a</td><td style="border-bottom: 0">b</td></tr></table>`},
+		input{name: "margins", html: `<p style="margin-bottom: 24pt">a</p><h2 style="margin-top: 0">b</h2>` +
+			`<ul><li>c</li><li style="margin-top: 6pt">d</li></ul><table style="margin-top: 12pt"><tr><td>e</td></tr></table><p>f</p>`},
 		input{name: "reference", html: refHTML, opts: &Options{Reference: refDocx(t), TOC: true},
 			copied: []string{"header1.xml", "footer2.xml", "fontTable.xml"}},
 	)

@@ -19,6 +19,42 @@ const (
 // HeadingSizePt holds the font size of the Heading 1..6 styles.
 var HeadingSizePt = [6]float64{20, 16, 14, 12, 11, 11}
 
+// Paragraph spacing of the built-in styles, in twips. The writer builds the
+// stylesheet from it, and the reader combines CSS margins with it.
+const (
+	SpaceAfter        = 160 // Normal and the styles that keep its spacing
+	HeadingSpaceAfter = 80
+	CaptionSpaceAfter = 200
+)
+
+// HeadingSpaceBefore holds the space before the Heading 1..6 styles.
+var HeadingSpaceBefore = [6]int{360, 280, 240, 200, 200, 200}
+
+// Spacing is the space a paragraph style leaves before and after its
+// paragraphs, in twips. Contextual styles leave none between two paragraphs
+// of the same style.
+type Spacing struct {
+	Before, After int
+	Contextual    bool
+}
+
+// StyleSpacing returns the spacing of a built-in paragraph style; "" is
+// Normal.
+func StyleSpacing(style string) Spacing {
+	switch style {
+	case StyleCaption:
+		return Spacing{After: CaptionSpaceAfter}
+	case StyleDefinitionTerm, StyleFootnoteText:
+		return Spacing{}
+	case StyleListParagraph:
+		return Spacing{After: SpaceAfter, Contextual: true}
+	}
+	if n := len(StyleHeadingPrefix); len(style) == n+1 && style[:n] == StyleHeadingPrefix && style[n] >= '1' && style[n] <= '6' {
+		return Spacing{Before: HeadingSpaceBefore[style[n]-'1'], After: HeadingSpaceAfter}
+	}
+	return Spacing{After: SpaceAfter}
+}
+
 // Style IDs defined by the built-in stylesheet.
 const (
 	StyleHeadingPrefix  = "Heading" // followed by 1..6
@@ -161,7 +197,14 @@ type ParaProps struct {
 	IndentRight int
 	FirstLine   int // negative values are a hanging indent
 	Line        int // line spacing in 240ths of a line; 0 means unset
-	Shade       string
+	// SpaceBefore and SpaceAfter replace the style's spacing, in twips,
+	// where the Set flags say so.
+	SpaceBefore, SpaceAfter       int
+	SpaceBeforeSet, SpaceAfterSet bool
+	// NotContextual turns off the style's contextual spacing, so that the
+	// spacing set here shows next to a paragraph of the same style.
+	NotContextual bool
+	Shade         string
 	// Borders are the edges of the box the paragraph is in, or nil. Word
 	// draws adjacent paragraphs with identical borders and indents as one
 	// box, so every paragraph of a box shares the same values.

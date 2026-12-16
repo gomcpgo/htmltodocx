@@ -358,6 +358,7 @@ func (c *conv) computeStyle(n *html.Node, parent *style) (style, box) {
 		// The page's background, margins, borders and padding are not
 		// paragraph formatting.
 		bx.bg, bx.bgSet, bx.marginLeft = "", false, 0
+		bx.marginTopSet, bx.marginBottomSet = false, false
 		bx.bStyle, bx.pad, bx.padSet = [4]string{}, [4]float64{}, [4]bool{}
 	}
 	finishColors(&st, &bx)
@@ -1214,8 +1215,7 @@ func (c *conv) linkColorKeyword(st *style, parent *style, kw string) {
 	st.colorA = 0
 }
 
-// applyMarginV records a top or bottom margin. Only whether it leaves space
-// is used, so auto and negative margins count as none.
+// applyMarginV records a top or bottom margin. auto counts as none.
 func (c *conv) applyMarginV(st *style, bx *box, side int, v string) {
 	tw, ok := 0, v == "auto"
 	if !ok {
@@ -1224,10 +1224,11 @@ func (c *conv) applyMarginV(st *style, bx *box, side int, v string) {
 	if !ok {
 		return
 	}
+	tw = max(-maxSpace, min(tw, maxSpace))
 	if side == model.Top {
-		bx.marginTop, bx.marginTopSet = max(tw, 0), true
+		bx.marginTop, bx.marginTopSet = tw, true
 	} else {
-		bx.marginBottom, bx.marginBottomSet = max(tw, 0), true
+		bx.marginBottom, bx.marginBottomSet = tw, true
 	}
 }
 

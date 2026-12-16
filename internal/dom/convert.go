@@ -83,6 +83,7 @@ type item struct {
 
 type paraBuilder struct {
 	props     model.ParaProps
+	owner     int // the block element that made the paragraph
 	items     []item
 	lastSpace bool // the next collapsible space would be redundant
 	// spaceAfterBox is set when an inline-block box has just ended: if the
@@ -108,6 +109,7 @@ type bctx struct {
 	border      *[4]model.Border // borders of the enclosing box, or nil
 	tabs        []model.TabStop  // tab stops for paragraphs started here
 	keepNext    bool
+	owner       int // the innermost block element, numbered by startBlock
 	link        *linkRef
 	listLevel   int // -1 outside lists
 	listBase    int
@@ -144,6 +146,13 @@ type conv struct {
 	// carry is inline content held for the start of the next paragraph: a
 	// badge or number that comes before a block in a flex row.
 	carry []item
+	// Vertical margins (margins.go): the top margins waiting for the next
+	// block, the element that set the innermost of them, and the margins
+	// recorded for every block.
+	blockSeq    int
+	marginTop   vmargin
+	marginTopBy int
+	edges       map[model.Block]*blockEdges
 
 	ids        map[string]bool   // every id and anchor name in the document
 	refs       map[string]bool   // fragments that some link points at
@@ -182,6 +191,7 @@ func Convert(ctx context.Context, root *html.Node, opt Options) (*model.Document
 		images:     map[string]*imageEntry{},
 		imageData:  map[[32]byte]*model.ImageData{},
 		warned:     map[string]bool{},
+		edges:      map[model.Block]*blockEdges{},
 		base:       opt.BaseURL,
 	}
 	c.sink = &c.doc.Blocks
@@ -207,6 +217,7 @@ func Convert(ctx context.Context, root *html.Node, opt Options) (*model.Document
 		c.para.force = true
 		c.flushPara()
 	}
+	c.spaceBlocks(c.doc.Blocks)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -440,7 +451,7 @@ func (c *conv) element(n *html.Node, bc bctx) {
 		c.tocPlaced = true
 		c.flushCarry(&bc)
 		c.flushPara()
-		*c.sink = append(*c.sink, &model.TOC{Levels: c.opt.TOCLevels})
+		c.appendBlock(&model.TOC{Levels: c.opt.TOCLevels}, 0)
 		return
 	}
 	bc.depth++
@@ -469,7 +480,9 @@ func (c *conv) element(n *html.Node, bc bctx) {
 		if bx.breakBefore {
 			c.pendingBreak = true
 		}
-		*c.sink = append(*c.sink, &model.HorizontalRule{IndentLeft: bc.indent})
+		c.startBlock(&bc, &bx)
+		c.appendBlock(&model.HorizontalRule{IndentLeft: bc.indent}, bc.owner)
+		c.endBlock(&bc, &bx)
 	case "table":
 		c.table(n, bc, st, bx)
 	case "ul", "ol", "menu", "dir":
@@ -686,10 +699,12 @@ func (c *conv) block(n *html.Node, bc bctx, st style, bx box, o blockOpts) {
 	if bx.breakBefore {
 		c.pendingBreak = true
 	}
+	c.startBlock(&bc, &bx)
 	if !c.boxBlock(n, bc, st, bx, o) {
 		c.enterBlock(&bc, st, bx)
 		c.blockBody(n, bc, st, bx, o)
 	}
+	c.endBlock(&bc, &bx)
 	if bx.breakAfter {
 		c.pendingBreak = true
 	}
@@ -826,8 +841,10 @@ func (c *conv) boxBlock(n *html.Node, bc bctx, st style, bx box, o blockOpts) bo
 	var blocks []model.Block
 	savedSink, pageBreak := c.sink, c.pendingBreak
 	c.sink, c.pendingBreak = &blocks, false
+	restore := c.newBlockList()
 	c.blockBody(n, cb, st, bx, o)
 	c.sink = savedSink
+	restore()
 
 	if len(blocks) == 0 {
 		c.pendingBreak = c.pendingBreak || pageBreak
@@ -849,9 +866,12 @@ func (c *conv) boxBlock(n *html.Node, bc bctx, st style, bx box, o blockOpts) bo
 		pp.Borders = &edges
 		pp.PageBreakBefore = pp.PageBreakBefore || pageBreak
 		pp.KeepNext = pp.KeepNext || bc.keepNext
-		c.appendBlock(p)
+		// The paragraph is the box now: the box's margins are its own.
+		delete(c.edges, p)
+		c.appendBlock(p, bc.owner)
 		return true
 	}
+	c.spaceBlocks(blocks)
 
 	cell := model.Cell{Blocks: blocks, Width: width, Margins: &margins}
 	if hasBorder {
@@ -878,9 +898,9 @@ func (c *conv) boxBlock(n *html.Node, bc bctx, st style, bx box, o blockOpts) bo
 	}
 	if pageBreak {
 		// Word ignores a page break inside a table.
-		c.appendBlock(&model.Paragraph{Props: model.ParaProps{PageBreakBefore: true}})
+		c.appendBlock(&model.Paragraph{Props: model.ParaProps{PageBreakBefore: true}}, bc.owner)
 	}
-	c.appendBlock(t)
+	c.appendBlock(t, bc.owner)
 	return true
 }
 
@@ -941,16 +961,18 @@ func (c *conv) ruledBlock(n *html.Node, bc bctx, st style, bx box, o blockOpts, 
 		blocks = append(blocks, ruleAlone(edges[model.Bottom], model.Bottom))
 	}
 	for _, b := range blocks {
-		c.appendBlock(b)
+		c.appendBlock(b, bc.owner)
 	}
 }
 
-// appendBlock adds a finished block to the current sink.
-func (c *conv) appendBlock(b model.Block) {
+// appendBlock adds a finished block, made by the element numbered owner, to
+// the current sink.
+func (c *conv) appendBlock(b model.Block, owner int) {
 	if p, ok := b.(*model.Paragraph); ok && p.Props.Borders != nil && len(*c.sink) > 0 {
 		separateBoxes((*c.sink)[len(*c.sink)-1], p.Props.Borders)
 	}
 	*c.sink = append(*c.sink, b)
+	c.place(b, owner)
 }
 
 // preformatted handles the body of a <pre>. The parser has already dropped
@@ -994,7 +1016,7 @@ func (c *conv) ensurePara(bc *bctx) {
 	if c.para != nil {
 		return
 	}
-	p := &paraBuilder{lastSpace: true}
+	p := &paraBuilder{lastSpace: true, owner: bc.owner}
 	font := bc.st.font
 	if font == "" && bc.paraStyle == model.StyleSourceCode {
 		font = model.MonoFont
@@ -1248,7 +1270,7 @@ func (c *conv) flushPara() {
 		}
 		return
 	}
-	c.appendBlock(para)
+	c.appendBlock(para, p.owner)
 }
 
 // forcePendingNum writes an empty list item when the item's marker has not
@@ -1368,6 +1390,7 @@ func (c *conv) newNum(format model.NumFormat, start, level int) int {
 func (c *conv) list(n *html.Node, bc bctx, st style, bx box) {
 	c.flushPara()
 	c.forcePendingNum(&bc)
+	c.startBlock(&bc, &bx)
 	if bx.breakBefore {
 		c.pendingBreak = true
 	}
@@ -1409,6 +1432,7 @@ func (c *conv) list(n *html.Node, bc bctx, st style, bx box) {
 		}
 	}
 	c.flushPara()
+	c.endBlock(&bc, &bx)
 	if bx.breakAfter {
 		c.pendingBreak = true
 	}
@@ -1439,6 +1463,7 @@ func (c *conv) listItem(n *html.Node, bc bctx, numID, level int) {
 			return
 		}
 	}
+	c.startBlock(&bc, &bx)
 	c.enterBlock(&bc, st, bx)
 	bc.indent = bc.listBase + 720*(level+1)
 	bc.paraStyle = model.StyleListParagraph
@@ -1457,6 +1482,7 @@ func (c *conv) listItem(n *html.Node, bc bctx, numID, level int) {
 		c.forcePendingNum(&bc)
 	}
 	c.pendingNum = nil
+	c.endBlock(&bc, &bx)
 }
 
 // isTOCMarker reports whether an element marks where the table of contents
