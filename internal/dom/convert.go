@@ -109,6 +109,7 @@ type bctx struct {
 	border      *[4]model.Border // borders of the enclosing box, or nil
 	tabs        []model.TabStop  // tab stops for paragraphs started here
 	keepNext    bool
+	keepLines   bool
 	owner       int // the innermost block element, numbered by startBlock
 	link        *linkRef
 	listLevel   int // -1 outside lists
@@ -596,6 +597,9 @@ type blockOpts struct {
 func (c *conv) enterBlock(bc *bctx, st style, bx box) {
 	bc.st = st
 	bc.align, bc.line, bc.firstLine, bc.bidi = st.align, st.line, st.textIndent, st.rtl
+	if bx.avoidInside {
+		bc.keepLines = true
+	}
 	if bx.marginStart > 0 {
 		bc.indent = min(bc.indent+bx.marginStart, c.opt.TextWidth*2/3)
 	}
@@ -708,6 +712,9 @@ func (c *conv) block(n *html.Node, bc bctx, st style, bx box, o blockOpts) {
 	if bx.breakBefore {
 		c.pendingBreak = true
 	}
+	if bx.avoidBefore {
+		c.keepWithNext()
+	}
 	c.startBlock(&bc, &bx)
 	if !c.boxBlock(n, bc, st, bx, o) {
 		c.enterBlock(&bc, st, bx)
@@ -717,9 +724,27 @@ func (c *conv) block(n *html.Node, bc bctx, st style, bx box, o blockOpts) {
 	if bx.breakAfter {
 		c.pendingBreak = true
 	}
+	if bx.avoidAfter {
+		c.keepWithNext()
+	}
 	// A last child's margin shows below its parent too, as margins collapse
 	// through a parent without padding or a border.
 	c.spaceBefore = c.spaceBefore || bx.spaceBelow(n.Data)
+}
+
+// keepWithNext keeps the last paragraph so far on the same page as the
+// block that follows it. Word has no way to forbid a break before a
+// paragraph, so break-before: avoid also lands here.
+func (c *conv) keepWithNext() {
+	if c.para != nil {
+		c.para.props.KeepNext = true
+		return
+	}
+	if n := len(*c.sink); n > 0 {
+		if p, ok := (*c.sink)[n-1].(*model.Paragraph); ok {
+			p.Props.KeepNext = true
+		}
+	}
 }
 
 // keepShadingApart puts a spacer between a shaded paragraph and a block that
@@ -1048,6 +1073,7 @@ func (c *conv) ensurePara(bc *bctx) {
 		Borders:     bc.border,
 		Tabs:        bc.tabs,
 		KeepNext:    bc.keepNext,
+		KeepLines:   bc.keepLines,
 		Bidi:        bc.bidi,
 	}
 	if p.props.Align == "left" && !bc.bidi {
@@ -1091,6 +1117,7 @@ func (c *conv) runProps(bc *bctx) model.RunProps {
 		Shade:     st.runBg,
 		Vert:      st.vert,
 		RTL:       st.rtl,
+		Spacing:   int(math.Round(st.letterSpacing * 20)),
 	}
 	if rp.Color != "" {
 		rp.Color = c.readableColor(rp.Color, st.backdrop)

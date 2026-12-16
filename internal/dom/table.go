@@ -39,6 +39,7 @@ type trow struct {
 	cells   []*tcell
 	header  bool
 	allHead bool // every cell is a <th>
+	height  int  // twips, from the row's own height
 }
 
 type colOcc struct {
@@ -91,7 +92,7 @@ func (c *conv) table(n *html.Node, bc bctx, st style, bx box) {
 		if rbx.display == "none" {
 			return
 		}
-		row := &trow{bx: rbx, bg: groupBg, allHead: true}
+		row := &trow{bx: rbx, bg: groupBg, allHead: true, height: c.heightTwips(&rbx, rst.emPt)}
 		for td := tr.FirstChild; td != nil; td = td.NextSibling {
 			if td.Type != html.ElementNode || (td.Data != "td" && td.Data != "th") || hasAttr(td, "hidden") {
 				continue
@@ -256,7 +257,13 @@ func (c *conv) table(n *html.Node, bc bctx, st style, bx box) {
 
 	// Pass 2: convert the cell contents.
 	for _, r := range rows {
-		row := model.Row{Header: r.header}
+		row := model.Row{Header: r.header, CantSplit: r.bx.avoidInside, Height: r.height}
+		for _, cell := range r.cells {
+			// A cell that spans rows shares its height among them.
+			if cell.n != nil && cell.vmerge == model.VMergeNone {
+				row.Height = max(row.Height, c.heightTwips(&cell.bx, cell.st.emPt))
+			}
+		}
 		for _, cell := range r.cells {
 			src := cell
 			if cell.origin != nil {
@@ -314,6 +321,22 @@ func (c *conv) table(n *html.Node, bc bctx, st style, bx box) {
 		c.pendingBreak = true
 	}
 }
+
+// heightTwips returns the height CSS or the height attribute gives an
+// element, in twips, or 0 for none or a percentage.
+func (c *conv) heightTwips(bx *box, emPt float64) int {
+	if !bx.hasHeight {
+		return 0
+	}
+	pt, ok := bx.height.Points(emPt, c.rootPt)
+	if !ok {
+		return 0
+	}
+	return int(math.Round(min(pt, maxRowHeight) * 20))
+}
+
+// maxRowHeight is the largest row height Word offers, in points.
+const maxRowHeight = 1584
 
 // removedBorders gives the sides on which CSS removed a cell's border in a
 // table with a grid, so that the grid is not drawn there.

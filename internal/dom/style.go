@@ -50,9 +50,8 @@ type style struct {
 	rtl                             bool
 	ws                              uint8
 	listStyle                       model.NumFormat
-	// letterSpacing is extra space after each character. Word runs do not
-	// carry it, but table layout measures with it.
-	letterSpacing css.Length
+	// letterSpacing is extra space after each character, in points.
+	letterSpacing float64
 
 	// What the paragraph or character style in effect already turns on.
 	// Switching one of these off needs an explicit "off" in the output;
@@ -96,6 +95,14 @@ type box struct {
 	hasHeight   bool
 	valign      string
 	tableAlign  string
+
+	// break-before, break-after and break-inside: avoid.
+	avoidBefore bool
+	avoidAfter  bool
+	avoidInside bool
+	// letterSpacing is resolved once the element's font size is known.
+	letterSpacing    css.Length
+	letterSpacingSet bool
 
 	// Vertical margins, in twips, and whether CSS set them. An unset margin
 	// takes the browser's default for the tag (see spaceAbove).
@@ -315,7 +322,7 @@ func (c *conv) computeStyle(n *html.Node, parent *style) (style, box) {
 			bx.valign = valignValue(a.Val)
 		case "width", "height":
 			switch tag {
-			case "img", "table", "td", "th", "col", "colgroup":
+			case "img", "table", "tr", "td", "th", "col", "colgroup":
 				if l, ok := attrLength(a.Val); ok {
 					if a.Key == "width" {
 						bx.width, bx.hasWidth = l, true
@@ -353,6 +360,13 @@ func (c *conv) computeStyle(n *html.Node, parent *style) (style, box) {
 		c.matchBuf = c.sheet.Match(n, c.matchBuf)
 	}
 	c.applyAuthorStyles(&st, &bx, parent, inline)
+	if bx.letterSpacingSet {
+		// A length relative to the font size uses the size of the element
+		// that declares it, and its children inherit the result.
+		if pt, ok := bx.letterSpacing.Points(st.emPt, c.rootPt); ok {
+			st.letterSpacing = max(-maxLetterSpacing, min(pt, maxLetterSpacing))
+		}
+	}
 
 	page := tag == "html" || tag == "body"
 	if page {
@@ -957,9 +971,9 @@ func (c *conv) applyDecl(st *style, bx *box, parent *style, d css.Decl) {
 		}
 	case "letter-spacing":
 		if lv == "normal" {
-			st.letterSpacing = css.Length{}
+			bx.letterSpacing, bx.letterSpacingSet = css.Length{}, true
 		} else if l, ok := css.ParseLength(lv); ok && l.Unit != "%" {
-			st.letterSpacing = l
+			bx.letterSpacing, bx.letterSpacingSet = l, true
 		}
 	case "font-weight":
 		if t, ok := isBold(lv); ok {
@@ -1193,9 +1207,11 @@ func (c *conv) applyDecl(st *style, bx *box, parent *style, d css.Decl) {
 			}
 		}
 	case "page-break-before", "break-before":
-		bx.breakBefore = isPageBreak(lv)
+		bx.breakBefore, bx.avoidBefore = isPageBreak(lv), isAvoid(lv)
 	case "page-break-after", "break-after":
-		bx.breakAfter = isPageBreak(lv)
+		bx.breakAfter, bx.avoidAfter = isPageBreak(lv), isAvoid(lv)
+	case "page-break-inside", "break-inside":
+		bx.avoidInside = isAvoid(lv)
 	case "width":
 		if l, ok := css.ParseLength(lv); ok && l.V > 0 && l.Unit != "" {
 			bx.width, bx.hasWidth = l, true
@@ -1212,6 +1228,13 @@ func (c *conv) applyDecl(st *style, bx *box, parent *style, d css.Decl) {
 		c.applyBorder(st, bx, d.Prop, val)
 	}
 }
+
+func isAvoid(v string) bool {
+	return v == "avoid" || v == "avoid-page"
+}
+
+// maxLetterSpacing is the largest letter spacing Word offers, in points.
+const maxLetterSpacing = 1584
 
 func isPageBreak(v string) bool {
 	switch v {
