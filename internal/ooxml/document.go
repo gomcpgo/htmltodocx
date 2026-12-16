@@ -343,8 +343,6 @@ func (b *buf) toggle(name string, t model.Tri) {
 	}
 }
 
-const monoFont = "Courier New"
-
 func validLang(s string) bool {
 	if s == "" || len(s) > 35 {
 		return false
@@ -366,7 +364,7 @@ func (d *docWriter) runProps(rp *model.RunProps, inLink bool) {
 		// A run takes one character style. The link wins, so code inside a
 		// link keeps its monospaced font directly.
 		if style == model.StyleVerbatimChar && font == "" {
-			font = monoFont
+			font = model.MonoFont
 		}
 		style = model.StyleHyperlink
 	}
@@ -531,6 +529,10 @@ func (d *docWriter) image(img *model.Image) {
 
 func (b *buf) border(name string, br model.Border) {
 	if br.Style == "" {
+		return
+	}
+	if br.Style == model.BorderNil {
+		b.s(`<w:`, name, ` w:val="nil"/>`)
 		return
 	}
 	color := br.Color

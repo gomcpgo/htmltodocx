@@ -1,6 +1,7 @@
 package dom
 
 import (
+	"math"
 	"strconv"
 	"strings"
 	"unicode"
@@ -165,4 +166,53 @@ func (c *conv) contentWidths(n *html.Node, st *style) (minW, maxW int, unsized b
 	walk(n, st)
 	m.endLine()
 	return int(m.min * 20), int(m.max * 20), unsized
+}
+
+// lineNormal is a line height of normal: the font's own, which is also
+// Word's single spacing.
+const lineNormal = -1
+
+// wordLine turns a CSS line height, in 240ths of the font size, into Word's
+// line spacing, in 240ths of the line height of the font. A browser
+// multiplies the font size, and Word the font's line height, which is larger.
+func wordLine(line int, font string) int {
+	switch {
+	case line == lineNormal:
+		return 240
+	case line <= 0:
+		return 0
+	}
+	return int(math.Round(float64(line) / fontLineHeight(font)))
+}
+
+// fontLineHeights are the line heights of common fonts, as a multiple of the
+// font size: the larger of usWinAscent+usWinDescent and the hhea ascender,
+// descender and line gap, over the units per em, which is the height Word
+// gives a line of single spacing. Carlito and Caladea match Calibri and
+// Cambria, and the Liberation fonts Arial, Times New Roman and Courier New.
+var fontLineHeights = map[string]float64{
+	"calibri":          1.2207,
+	"carlito":          1.2207,
+	"cambria":          1.1720,
+	"caladea":          1.1720,
+	"arial":            1.1499,
+	"liberation sans":  1.1499,
+	"times new roman":  1.1499,
+	"liberation serif": 1.1499,
+	"courier new":      1.1328,
+	"liberation mono":  1.1328,
+	"georgia":          1.1362,
+	"verdana":          1.2153,
+	"tahoma":           1.2070,
+	"trebuchet ms":     1.1611,
+	"roboto":           1.2002,
+}
+
+// fontLineHeight returns the line height of a font as a multiple of its
+// size, and for a font not in the table the average of those that are.
+func fontLineHeight(font string) float64 {
+	if h, ok := fontLineHeights[strings.ToLower(font)]; ok {
+		return h
+	}
+	return 1.17
 }
