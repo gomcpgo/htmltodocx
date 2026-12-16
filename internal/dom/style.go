@@ -156,10 +156,16 @@ func (b *box) hasBorder() bool {
 	return false
 }
 
+// borderOff reports whether CSS explicitly removed the border of one side,
+// with a style of none or a width of 0.
+func (b *box) borderOff(side int) bool {
+	return b.border(side).Style == "" && (b.bSet[side] || b.bHasWid[side] && b.bWidth[side] <= 0)
+}
+
 // bordersOff reports whether CSS explicitly removed every border.
 func (b *box) bordersOff() bool {
 	for i := 0; i < 4; i++ {
-		if !b.bSet[i] || b.bStyle[i] != "" {
+		if !b.borderOff(i) {
 			return false
 		}
 	}
@@ -472,7 +478,11 @@ func (c *conv) hoistDefaults(st *style) {
 		d.SizePt, st.sizeSet = st.emPt, false
 	}
 	if st.line != 0 {
-		d.Line, st.line = st.line, 0
+		font := d.Font
+		if font == "" {
+			font = model.BodyFont
+		}
+		d.Line, st.line = wordLine(st.line, font), 0
 	}
 }
 
@@ -986,7 +996,7 @@ func (c *conv) applyDecl(st *style, bx *box, parent *style, d css.Decl) {
 		}
 	case "line-height":
 		if lv == "normal" {
-			st.line = 0
+			st.line = lineNormal
 			return
 		}
 		l, ok := css.ParseLength(lv)

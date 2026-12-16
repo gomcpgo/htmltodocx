@@ -6,12 +6,14 @@
 // line breaking.
 package model
 
-// Shared sizes, in points. The reader needs them to resolve relative CSS font
-// sizes and the writer needs them to build the default stylesheet, so they
-// live here.
+// Shared sizes, in points, and fonts. The reader needs them to resolve
+// relative CSS font sizes and line heights and the writer needs them to build
+// the default stylesheet, so they live here.
 const (
 	BaseSizePt = 11.0 // body text
 	CodeSizePt = 10.0 // code blocks and inline code
+	BodyFont   = "Calibri"
+	MonoFont   = "Courier New" // code blocks and inline code
 )
 
 // HeadingSizePt holds the font size of the Heading 1..6 styles.
@@ -188,11 +190,14 @@ type HorizontalRule struct {
 
 // Border is one edge of a table, cell or paragraph box.
 type Border struct {
-	Style string // "", "single", "dashed", "dotted" or "double"; "" means none
+	Style string // "", "single", "dashed", "dotted", "double" or BorderNil; "" means none
 	Size  int    // eighths of a point
 	Color string // RRGGBB, or "" for automatic
 	Space int    // points between the border and the text (paragraphs only), 0..31
 }
+
+// BorderNil removes a border that a table style would draw.
+const BorderNil = "nil"
 
 // Sides indexes the edges of a box.
 const (

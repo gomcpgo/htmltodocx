@@ -995,13 +995,23 @@ func (c *conv) ensurePara(bc *bctx) {
 		return
 	}
 	p := &paraBuilder{lastSpace: true}
+	font := bc.st.font
+	if font == "" && bc.paraStyle == model.StyleSourceCode {
+		font = model.MonoFont
+	}
+	if font == "" {
+		font = c.doc.Defaults.Font
+	}
+	if font == "" {
+		font = model.BodyFont
+	}
 	p.props = model.ParaProps{
 		Style:       bc.paraStyle,
 		Align:       bc.align,
 		IndentLeft:  bc.indent,
 		IndentRight: bc.indentRight,
 		FirstLine:   bc.firstLine,
-		Line:        bc.line,
+		Line:        wordLine(bc.line, font),
 		Shade:       bc.shade,
 		Borders:     bc.border,
 		Tabs:        bc.tabs,
