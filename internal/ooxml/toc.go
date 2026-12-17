@@ -85,6 +85,9 @@ func planTOC(doc *model.Document) (map[*model.Paragraph]*tocEntry, []*tocEntry) 
 				if text == "" {
 					continue
 				}
+				if v.Props.Num != nil && v.Props.Num.Label != "" {
+					text = v.Props.Num.Label + " " + text
+				}
 				e := &tocEntry{level: lvl, text: text, bookmark: "_Toc" + strconv.Itoa(len(order)+1)}
 				entries[v] = e
 				order = append(order, e)

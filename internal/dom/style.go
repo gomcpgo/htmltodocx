@@ -50,6 +50,7 @@ type style struct {
 	rtl                             bool
 	ws                              uint8
 	listStyle                       model.NumFormat
+	listText                        string // the pattern of a number in a list, see plainScheme, or ""
 	// letterSpacing is extra space after each character, in points.
 	letterSpacing float64
 
@@ -129,6 +130,8 @@ type box struct {
 	content          string
 	hasContent       bool
 	absolute         bool // position: absolute or fixed
+	inset            int  // twips from the edge where the text starts (left, inset-inline-start)
+	insetSet         bool
 	counterReset     []css.CounterOp
 	counterIncrement []css.CounterOp
 	counterSet       []css.CounterOp
@@ -274,9 +277,9 @@ func (c *conv) computeStyle(n *html.Node, parent *style) (style, box) {
 			st.color, st.underline, st.inLink = "", model.Unset, true
 		}
 	case "ul", "menu", "dir":
-		st.listStyle = model.NumBullet
+		st.listStyle, st.listText = model.NumBullet, ""
 	case "ol":
-		st.listStyle = model.NumDecimal
+		st.listStyle, st.listText = model.NumDecimal, ""
 	case "table":
 		st.textIndent = 0
 	}
@@ -334,7 +337,7 @@ func (c *conv) computeStyle(n *html.Node, parent *style) (style, box) {
 		case "type":
 			if tag == "ol" || tag == "ul" {
 				if f, ok := listTypeAttr(a.Val); ok {
-					st.listStyle = f
+					st.listStyle, st.listText = f, ""
 				}
 			}
 		case "color", "face", "size":
@@ -594,8 +597,10 @@ func listStyleValue(v string) (model.NumFormat, bool) {
 		return model.NumCircle, true
 	case "square":
 		return model.NumSquare, true
-	case "decimal", "decimal-leading-zero":
+	case "decimal":
 		return model.NumDecimal, true
+	case "decimal-leading-zero":
+		return model.NumDecimalZero, true
 	case "lower-alpha", "lower-latin":
 		return model.NumLowerLetter, true
 	case "upper-alpha", "upper-latin":
@@ -608,6 +613,32 @@ func listStyleValue(v string) (model.NumFormat, bool) {
 		return model.NumNone, true
 	}
 	return "", false
+}
+
+// listStyle is listStyleValue that also knows @counter-style rules, and the
+// pattern of their numbers.
+func (c *conv) listStyle(v string) (f model.NumFormat, text string, ok bool) {
+	if c.sheet != nil {
+		if s, found := c.sheet.CounterStyle(v); found {
+			f, ok = listStyleValue(s.Extends)
+			if text = s.Prefix + "%" + strings.TrimRight(s.Suffix, " "); ok && f.Ordered() && strings.Count(text, "%") == 1 {
+				return f, text, true
+			}
+			c.warn("list", "@counter-style rules that do not extend a kind of number are not supported")
+			return "", "", false
+		}
+	}
+	f, ok = listStyleValue(v)
+	return f, "", ok
+}
+
+// counterStyle returns the kind of number that an @counter-style rule
+// extends, or the name itself.
+func (c *conv) counterStyle(name string) string {
+	if s, ok := c.sheet.CounterStyle(name); ok {
+		return s.Extends
+	}
+	return name
 }
 
 var fontAttrSizes = [8]float64{0, 7.5, 10, 12, 13.5, 18, 24, 36}
@@ -1077,6 +1108,13 @@ func (c *conv) applyDecl(st *style, bx *box, parent *style, d css.Decl) {
 		bx.content, bx.hasContent = val, true
 	case "position":
 		bx.absolute = lv == "absolute" || lv == "fixed"
+	case "left", "right", "inset-inline-start":
+		if d.Prop == "left" && st.rtl || d.Prop == "right" && !st.rtl {
+			return
+		}
+		if tw, ok := c.lengthTwips(lv, st.emPt); ok {
+			bx.inset, bx.insetSet = max(-maxIndent, min(tw, maxIndent)), true
+		}
 	case "counter-reset":
 		bx.counterReset = css.ParseCounterOps(val, 0)
 	case "counter-set":
@@ -1201,8 +1239,8 @@ func (c *conv) applyDecl(st *style, bx *box, parent *style, d css.Decl) {
 		}
 	case "list-style-type", "list-style":
 		for _, t := range css.Fields(lv) {
-			if f, ok := listStyleValue(t); ok {
-				st.listStyle = f
+			if f, text, ok := c.listStyle(t); ok {
+				st.listStyle, st.listText = f, text
 				break
 			}
 		}

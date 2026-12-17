@@ -165,6 +165,72 @@ type Stylesheet struct {
 
 	page        []Decl // declarations of @page rules without a selector, in order
 	pageSkipped int    // @page rules with a selector (:first, named pages)
+
+	counterStyles map[string]CounterStyle
+}
+
+// CounterStyle is an @counter-style rule that extends another style: its
+// numbers are those of Extends, and a list puts Prefix and Suffix around
+// them. Extends is "" for a rule with a system of its own.
+type CounterStyle struct {
+	Extends, Prefix, Suffix string
+	hasPrefix, hasSuffix    bool
+}
+
+// CounterStyle follows the @counter-style rules from a name to the style
+// they end at, which is the name itself where no rule defines it. ok reports
+// whether a rule does.
+func (s *Stylesheet) CounterStyle(name string) (st CounterStyle, ok bool) {
+	st = CounterStyle{Extends: name, Suffix: ". "}
+	for range maxAtRuleDepth {
+		r, found := s.counterStyles[st.Extends]
+		if !found {
+			return st, ok
+		}
+		ok = true
+		if r.hasPrefix && !st.hasPrefix {
+			st.Prefix, st.hasPrefix = r.Prefix, true
+		}
+		if r.hasSuffix && !st.hasSuffix {
+			st.Suffix, st.hasSuffix = r.Suffix, true
+		}
+		if st.Extends = r.Extends; st.Extends == "" {
+			break
+		}
+	}
+	st.Extends = "" // a system of its own, or a circle
+	return st, true
+}
+
+func (s *Stylesheet) addCounterStyle(name, body string) {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if !isIdent(name) {
+		return
+	}
+	var r CounterStyle
+	text := func(v string) (string, bool) {
+		if v == "" || (v[0] != '"' && v[0] != '\'') {
+			return "", false
+		}
+		t, _ := readString(v, 0)
+		return t, true
+	}
+	for _, d := range ParseDeclarations(body) {
+		switch d.Prop {
+		case "system":
+			if f := Fields(strings.ToLower(d.Value)); len(f) == 2 && f[0] == "extends" {
+				r.Extends = f[1]
+			}
+		case "prefix":
+			r.Prefix, r.hasPrefix = text(d.Value)
+		case "suffix":
+			r.Suffix, r.hasSuffix = text(d.Value)
+		}
+	}
+	if s.counterStyles == nil {
+		s.counterStyles = map[string]CounterStyle{}
+	}
+	s.counterStyles[name] = r
 }
 
 // PageDecls returns the declarations of every @page rule that applies to all
@@ -257,6 +323,8 @@ func (s *Stylesheet) parse(t string, depth int) {
 				continue
 			}
 			switch strings.ToLower(name) {
+			case "@counter-style":
+				s.addCounterStyle(rest, body)
 			case "@media":
 				if mediaMatches(rest) {
 					s.parse(body, depth+1)

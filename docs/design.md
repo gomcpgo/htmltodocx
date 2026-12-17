@@ -87,7 +87,7 @@ In a flex row, a short inline item (a badge, a step number) followed by a block 
 
 ### Generated content
 
-`::before` and `::after` (and the older one-colon forms) are supported because models use them for text the reader sees: checkbox and arrow bullets, "Note:" labels, and clause numbers built from counters. The engine keeps rules for each pseudo-element in their own index (`internal/css/css.go`), so an ordinary element never tests them. A pseudo-element inherits from its element, gets its own declarations through the same cascade, and its text is added at the start or end of the element's content with its own run formatting (`internal/dom/generated.go`).
+`::before` and `::after` (and the older one-colon forms) are supported because models use them for text the reader sees: checkbox and arrow bullets, "Note:" labels, and clause numbers built from counters (those become real numbering, see "Numbers from CSS counters"). The engine keeps rules for each pseudo-element in their own index (`internal/css/css.go`), so an ordinary element never tests them. A pseudo-element inherits from its element, gets its own declarations through the same cascade, and its text is added at the start or end of the element's content with its own run formatting (`internal/dom/generated.go`).
 
 - **Content:** strings with CSS escapes, `counter()`, `counters()`, `attr()`, `open-quote` and `close-quote`. `url()` images are skipped with a warning. Empty content draws nothing, which covers the many decorative bars and dots built from `content: ""` with a background or border.
 - **Counters** follow CSS scoping: a reset applies to the element, its following siblings and their descendants; a reset on a sibling replaces the sibling's counter; using a counter that is not in scope creates one. Reset, increment and set run in that order. Elements that are not displayed do not count. Counter styles are decimal, decimal-leading-zero, the latin, alpha and roman styles, disc, circle, square and none.
@@ -120,7 +120,30 @@ Tab stops are positions from the start of the text area, so they are computed fr
 
 Each HTML list becomes its own `w:num`, pointing at an abstract definition shared by every list of the same format. A separate `w:num` with a start override is how Word restarts numbering, so two `<ol>` elements never run on from each other, and `start` works. Bullet lists of one format share a single `w:num`.
 
-The first paragraph of an `<li>` carries the number. Further blocks in the same item (paragraphs, code, tables) are indented to the item's text but not numbered. An item with no text of its own, such as one that starts with a nested list, still gets its marker, as in a browser.
+The first paragraph of an `<li>` carries the number. Further blocks in the same item (paragraphs, code, tables) are indented to the item's text but not numbered. An item with no text of its own, such as one that starts with a nested list, still gets its marker, as in a browser. An item without a marker (`list-style: none`) is a plain paragraph with the indent of its level, and the list goes on counting after it.
+
+- **Indents** (`internal/dom/lists.go`). Where CSS sets the padding or the margin at the start of a list or its items, the text is indented by their sum over the levels, and the list gets a definition with that indent. Without such CSS a level is 36pt. The marker is 18pt before the text, or less where the indent has no room for it. A list with markers whose indent adds up to 0, as after `* { padding: 0 }`, keeps the 36pt: a browser draws its markers outside the page.
+- **Carrying on.** HTML has no way to say that a list goes on from the one before it. `data-continue` on an `ol`, which `docxtohtml` writes, makes it the same list in Word, so adding an item to the first one numbers the second anew. It works at each level and for numbers from counters.
+- **`@counter-style`** with `system: extends` gives the marker its prefix and suffix, such as `(a)`. Other systems are reported.
+
+### Numbers from CSS counters
+
+Contracts and standards number their clauses with counters: 4.2, (a), Article IV. A `::before` becomes Word numbering (`internal/dom/numbers.go`) when it belongs to a list item, a heading or a paragraph, holds only strings and counters, and its last counter goes up by one with that element. All others stay text.
+
+1. **While converting,** the number is kept as a mark on its paragraph: for each counter its instance, its kind of number and its value, and the text between them.
+2. **At the end,** counters are put together into families. Two belong together when one number shows both, or when the items of one are inside those of the other. A family becomes one multi-level definition (`w:abstractNum`). A counter is a level below those that are shown before it or that count the items around it.
+3. **Word's counting is followed** through the paragraphs of a family and compared with the values CSS gave. Where they differ, the list starts again at the right number (a new `w:num` with `w:startOverride`). Where that is not possible, the number of that paragraph is text: a second look for the same counter, a number above that has no item of its own and is not at the start (`1.0.1`), a `%`, or more than the 31 characters Word allows. So a number is never wrong, only sometimes not alive.
+
+- **The start of a level above the first item,** as in a document that begins with 4.1, is written into the definition (`w:start`). LibreOffice ignores `w:startOverride` for a level that has no paragraph, and so a list that begins below its first level has a definition of its own.
+- **Lists share a definition** when their levels look the same and they follow each other. Word counts for the definition, not for the list, so lists that are mixed need one each.
+- **`w:isLgl`** is set where a decimal number shows a level above that is written in another way, as in Article II with 2.1 below it.
+- **Place.** A positioned `::before` is a number beside the text: the hanging indent, or a tab stop where the first line has an indent, comes from where CSS puts it. Any other is a number in the line, followed by a space (`w:suff`).
+- **Headings** whose style has the number on most of its paragraphs are numbered by the style (`w:pStyle` and `w:numPr` in the style), so a new heading in Word gets the next number. The others say that they have none. With a reference document the styles are its own, and each heading is numbered by itself.
+- **The table of contents** shows the numbers in its cached entries.
+- `start` on a list whose items have a counter sets that counter, though a browser does not do so: the author says what is meant.
+- Numbers in footnotes stay text. After `z`, Word writes `aa, bb, cc` where CSS writes `aa, ab, ac`.
+
+The tests count the numbers from the written files by the rules of the standard. Random documents were also compared with LibreOffice on 2026-12-17: 3,701 numbers in 150 documents, all the same.
 
 ### Tables
 

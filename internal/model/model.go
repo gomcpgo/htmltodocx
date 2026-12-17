@@ -88,6 +88,8 @@ type Document struct {
 	Defaults Defaults
 	Blocks   []Block
 	Nums     []NumDef
+	// StyleNums holds the list of each heading style that has a number.
+	StyleNums map[string]NumRef
 	// Footnotes are numbered from 1 in the order of their references, which
 	// is the order Word numbers them in.
 	Footnotes []*Footnote
@@ -146,6 +148,7 @@ const (
 	NumCircle      NumFormat = "circle"
 	NumSquare      NumFormat = "square"
 	NumDecimal     NumFormat = "decimal"
+	NumDecimalZero NumFormat = "decimalZero" // 01, 02
 	NumLowerLetter NumFormat = "lowerLetter"
 	NumUpperLetter NumFormat = "upperLetter"
 	NumLowerRoman  NumFormat = "lowerRoman"
@@ -156,7 +159,7 @@ const (
 // Ordered reports whether the format counts items.
 func (f NumFormat) Ordered() bool {
 	switch f {
-	case NumDecimal, NumLowerLetter, NumUpperLetter, NumLowerRoman, NumUpperRoman:
+	case NumDecimal, NumDecimalZero, NumLowerLetter, NumUpperLetter, NumLowerRoman, NumUpperRoman:
 		return true
 	}
 	return false
@@ -165,19 +168,58 @@ func (f NumFormat) Ordered() bool {
 // MaxListLevel is the deepest list level Word supports (zero-based).
 const MaxListLevel = 8
 
+// NumLevels is the number of levels a list definition has.
+const NumLevels = MaxListLevel + 1
+
+// NumLevel is how one level of a list looks.
+type NumLevel struct {
+	Format NumFormat // "" for a level that is not defined
+	Start  int       // the first number
+	// Text is the pattern of the marker, where %1 to %9 are the numbers of
+	// the levels, or the bullet itself.
+	Text string
+	// Suffix is what comes between the marker and the text: "" for a tab,
+	// "space" or "nothing".
+	Suffix string
+	// Legal writes the numbers of all levels in decimal.
+	Legal bool
+	// Left is the indent of the text, First the place of the marker from
+	// there (negative for a hanging one) and Tab, if not 0, a tab stop where
+	// the first line of text begins.
+	Left, First, Tab int
+	Props            RunProps // of the marker
+	// Style is the heading style that has this number, or "".
+	Style string
+}
+
+// NumScheme is a list definition, which list instances may share.
+type NumScheme struct {
+	Levels [NumLevels]NumLevel
+	// Multi marks levels made to be used together, as in 1., 1.1 and (a).
+	Multi bool
+}
+
 // NumDef is one list instance. Each HTML list gets its own so that numbering
-// restarts; bullet lists of the same format may share one.
+// restarts; bullet lists that look the same may share one.
 type NumDef struct {
 	ID     int // w:numId, starting at 1
-	Format NumFormat
-	Level  int // the only level this instance uses
-	Start  int
+	Scheme *NumScheme
+	// Starts holds the numbers that levels start from when the instance is
+	// first used, or -1 for a level that goes on.
+	Starts [NumLevels]int
 }
 
 // NumRef attaches a paragraph to a list.
 type NumRef struct {
-	ID    int
+	ID    int // 0 for a heading without the number that its style has
 	Level int
+	// Label is the number as text, where it is known.
+	Label string
+	// Style says that the paragraph's style has the same number already.
+	Style bool
+	// Indented says that the paragraph's indents replace those of the level,
+	// also where they are 0.
+	Indented bool
 }
 
 // Block is a block-level node: *Paragraph, *Table, *HorizontalRule or *TOC.
