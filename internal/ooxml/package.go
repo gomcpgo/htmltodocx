@@ -438,7 +438,7 @@ func stylesXML(doc *model.Document) []byte {
 	b.s(`<w:sz w:val="`, base, `"/><w:szCs w:val="`, base, `"/>`,
 		`<w:lang w:val="`, lang, `"/>`,
 		`</w:rPr></w:rPrDefault>`,
-		`<w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="`, strconv.Itoa(line), `" w:lineRule="auto"/></w:pPr></w:pPrDefault>`,
+		`<w:pPrDefault><w:pPr><w:spacing w:after="`, strconv.Itoa(model.SpaceAfter), `" w:line="`, strconv.Itoa(line), `" w:lineRule="auto"/></w:pPr></w:pPrDefault>`,
 		`</w:docDefaults>`)
 
 	// Defaults for each style type.
@@ -454,13 +454,12 @@ func stylesXML(doc *model.Document) []byte {
 		`<w:uiPriority w:val="99"/><w:semiHidden/><w:unhideWhenUsed/></w:style>`)
 
 	// Headings.
-	spaceBefore := [6]string{"360", "280", "240", "200", "200", "200"}
 	for i := 0; i < 6; i++ {
 		n := strconv.Itoa(i + 1)
 		size := halfPt(model.HeadingSizePt[i] * scale)
 		b.s(`<w:style w:type="paragraph" w:styleId="`, model.StyleHeadingPrefix, n, `"><w:name w:val="heading `, n, `"/>`,
 			`<w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:uiPriority w:val="9"/><w:qFormat/>`,
-			`<w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before="`, spaceBefore[i], `" w:after="80"/>`,
+			`<w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before="`, strconv.Itoa(model.HeadingSpaceBefore[i]), `" w:after="`, strconv.Itoa(model.HeadingSpaceAfter), `"/>`,
 			`<w:outlineLvl w:val="`, strconv.Itoa(i), `"/></w:pPr>`,
 			`<w:rPr><w:b/><w:bCs/>`)
 		if i == 5 {
@@ -487,7 +486,7 @@ func stylesXML(doc *model.Document) []byte {
 		// Captions of figures and tables.
 		`<w:style w:type="paragraph" w:styleId="`, model.StyleCaption, `"><w:name w:val="caption"/>`,
 		`<w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:uiPriority w:val="35"/><w:qFormat/>`,
-		`<w:pPr><w:spacing w:after="200"/></w:pPr>`,
+		`<w:pPr><w:spacing w:after="`, strconv.Itoa(model.CaptionSpaceAfter), `"/></w:pPr>`,
 		`<w:rPr><w:i/><w:iCs/><w:sz w:val="`, caption, `"/><w:szCs w:val="`, caption, `"/></w:rPr></w:style>`,
 
 		// List items sit closer together than ordinary paragraphs.

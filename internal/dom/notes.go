@@ -186,6 +186,7 @@ func (c *conv) noteBlocks(n *html.Node, bc bctx) []model.Block {
 	sink, para, num, brk, bms, carry, space := c.sink, c.para, c.pendingNum, c.pendingBreak, c.pendingBookmarks, c.carry, c.spaceBefore
 	c.sink, c.para, c.pendingNum, c.pendingBreak, c.pendingBookmarks, c.carry, c.spaceBefore = &blocks, nil, nil, false, nil, nil, false
 	c.inNote = true
+	restore := c.newBlockList()
 	nbc := bctx{
 		st:        style{emPt: model.BaseSizePt},
 		listLevel: -1,
@@ -200,6 +201,8 @@ func (c *conv) noteBlocks(n *html.Node, bc bctx) []model.Block {
 		c.para.force = true
 		c.flushPara()
 	}
+	c.spaceBlocks(blocks)
+	restore()
 	c.inNote = false
 	c.sink, c.para, c.pendingNum, c.pendingBreak, c.pendingBookmarks, c.carry, c.spaceBefore = sink, para, num, brk, bms, carry, space
 	return blocks

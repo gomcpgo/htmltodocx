@@ -63,6 +63,7 @@ func (c *conv) table(n *html.Node, bc bctx, st style, bx box) {
 	if bx.breakBefore {
 		c.pendingBreak = true
 	}
+	c.startBlock(&bc, &bx)
 
 	// Pass 1: find the rows and place every cell on the grid.
 	var head, body, foot []*trow
@@ -180,7 +181,7 @@ func (c *conv) table(n *html.Node, bc bctx, st style, bx box) {
 
 	// Column widths.
 	avail := max(bc.avail-bc.indent, 1440)
-	t := &model.Table{Indent: bc.indent, Align: bx.tableAlign}
+	t := &model.Table{Indent: bc.indent, Align: bx.tableAlign, BidiVisual: st.rtl}
 	if bx.autoLeft && bx.autoRight {
 		t.Align = "center"
 	}
@@ -314,7 +315,8 @@ func (c *conv) table(n *html.Node, bc bctx, st style, bx box) {
 		t.Rows = append(t.Rows, row)
 	}
 	keepOuterBorders(t)
-	*c.sink = append(*c.sink, t)
+	c.appendBlock(t, bc.owner)
+	c.endBlock(&bc, &bx)
 	if bx.breakAfter {
 		c.pendingBreak = true
 	}
@@ -469,9 +471,12 @@ func (c *conv) cellBlocks(n *html.Node, bc bctx) []model.Block {
 	var blocks []model.Block
 	savedSink, savedNum, savedBreak := c.sink, c.pendingNum, c.pendingBreak
 	c.sink, c.pendingNum, c.pendingBreak = &blocks, nil, false
+	restore := c.newBlockList()
 	c.maybeBookmark(n, false)
 	c.children(n, bc)
 	c.flushPara()
+	c.spaceBlocks(blocks)
+	restore()
 	c.sink, c.pendingNum, c.pendingBreak = savedSink, savedNum, savedBreak
 	return blocks
 }

@@ -581,6 +581,67 @@ func TestStructure(t *testing.T) {
 			want: []string{`<w:tblStyle w:val="TableGrid"/>`, `<w:tcBorders><w:bottom w:val="nil"/></w:tcBorders>`},
 		},
 		{
+			name: "border-inline-start on a quote",
+			html: `<blockquote style="border-inline-start: 2pt solid #cccccc"><p>q</p></blockquote>`,
+			want: []string{`<w:pBdr><w:left w:val="single" w:sz="16" w:space="0" w:color="CCCCCC"/></w:pBdr><w:ind w:left="760"/>`},
+		},
+		{
+			// Paragraph borders are physical; the indent that makes room
+			// for one is on the start side.
+			name: "border-inline-start on a right-to-left quote",
+			html: `<blockquote dir="rtl" style="border-inline-start: 2pt solid #cccccc"><p>q</p></blockquote>`,
+			want: []string{`<w:pBdr><w:right w:val="single" w:sz="16" w:space="0" w:color="CCCCCC"/></w:pBdr><w:bidi/><w:ind w:left="760"/>`},
+		},
+		{
+			name: "border-inline and border-block with their parts",
+			html: `<div style="border-inline-width: 1pt 3pt; border-inline-style: solid; border-block-start: 1pt dashed #ff0000">a</div>`,
+			want: []string{`<w:pBdr><w:top w:val="dashed" w:sz="8" w:space="0" w:color="FF0000"/><w:left w:val="single" w:sz="8" w:space="0" w:color="auto"/>` +
+				`<w:right w:val="single" w:sz="24" w:space="0" w:color="auto"/></w:pBdr>`},
+		},
+		{
+			name: "border-inline-start on a box in both directions",
+			html: `<div style="border-inline-start: 2pt solid #ff0000"><p>a</p><p>b</p></div>` +
+				`<div dir="rtl" style="border-inline-start: 2pt solid #0000ff"><p>c</p><p>d</p></div>`,
+			want: []string{`<w:tcBorders><w:left w:val="single" w:sz="16" w:space="0" w:color="FF0000"/></w:tcBorders>`,
+				`<w:bidiVisual/>`, `<w:tcBorders><w:left w:val="single" w:sz="16" w:space="0" w:color="0000FF"/></w:tcBorders>`},
+		},
+		{
+			name: "border-inline-end on a table cell",
+			html: `<table><tr><td style="border-inline-end: 1pt solid #000">a</td></tr></table>`,
+			want: []string{`<w:tcBorders><w:right w:val="single" w:sz="8" w:space="0" w:color="000000"/></w:tcBorders>`},
+		},
+		{
+			// In a right-to-left table Word reads left and right as start
+			// and end, so sides on the page are mirrored in the file.
+			name: "a right-to-left table",
+			html: `<table dir="rtl" align="right"><tr><td style="border-left: 3pt solid #ff0000; border-right: 1pt solid #0000ff; padding-inline-start: 20pt">First</td><td>Second</td></tr></table>`,
+			want: []string{`<w:tblStyle w:val="TablePlain"/><w:bidiVisual/><w:tblW w:w="0" w:type="auto"/><w:jc w:val="left"/>`,
+				`<w:tcBorders><w:left w:val="single" w:sz="8" w:space="0" w:color="0000FF"/><w:right w:val="single" w:sz="24" w:space="0" w:color="FF0000"/></w:tcBorders>`,
+				`<w:tcMar><w:left w:w="400" w:type="dxa"/></w:tcMar>`,
+				`First`, `Second`},
+		},
+		{
+			name: "a table takes its direction from html",
+			html: `<html dir="rtl"><body><table><tr><td>a</td></tr></table></body></html>`,
+			want: []string{`<w:bidiVisual/>`},
+		},
+		{
+			name:    "a right-to-left cell does not turn its table",
+			html:    `<table><tr><td dir="rtl">a</td></tr></table>`,
+			want:    []string{`<w:bidi/>`},
+			wantNot: []string{`<w:bidiVisual/>`},
+		},
+		{
+			name: "a nested table takes its own direction",
+			html: `<table dir="rtl"><tr><td><table dir="ltr"><tr><td>in</td></tr></table></td></tr></table>`,
+			want: []string{`<w:bidiVisual/>`, `<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblW `},
+		},
+		{
+			name: "merged cells in a right-to-left table",
+			html: `<table dir="rtl"><tr><td colspan="2">a</td></tr><tr><td>b</td><td>c</td></tr></table>`,
+			want: []string{`<w:bidiVisual/>`, `<w:gridSpan w:val="2"/>`, `>a<`, `>b<`, `>c<`},
+		},
+		{
 			name: "css cell borders",
 			html: `<table><tr><td style="border-bottom: 1px solid #ff0000">a</td></tr></table>`,
 			want: []string{`<w:tblStyle w:val="TablePlain"/>`, `<w:tcBorders><w:bottom w:val="single" w:sz="6" w:space="0" w:color="FF0000"/></w:tcBorders>`},
@@ -1437,6 +1498,148 @@ func TestBodyStylesBecomeDefaults(t *testing.T) {
 // A browser multiplies the font size by line-height, and Word multiplies the
 // font's own line height (1.2207 times the size for Calibri), so the value is
 // divided by it.
+// Vertical margins collapse in CSS and add up in Word, so the distance a
+// browser leaves is split into the space after one paragraph and before the
+// next (docs/margins.md). The Normal style leaves 8pt (160) after, and
+// Heading 2 leaves 14pt (280) before.
+func TestMargins(t *testing.T) {
+	tests := []struct {
+		name, html    string
+		want, wantNot []string
+	}{
+		{
+			name:    "without CSS the styles' spacing stays",
+			html:    `<p>a</p><h2>b</h2><p>c</p>`,
+			wantNot: []string{`<w:spacing`},
+		},
+		{
+			name: "margin-top adds what the space after leaves out",
+			html: `<p>a</p><p style="margin-top: 24pt">b</p>`,
+			want: []string{`<w:p><w:r><w:t>a<`, `<w:spacing w:before="320"/></w:pPr><w:r><w:t>b<`},
+		},
+		{
+			name:    "the larger margin wins",
+			html:    `<p style="margin-bottom: 24pt">a</p><p style="margin-top: 12pt">b</p>`,
+			want:    []string{`<w:spacing w:after="480"/></w:pPr><w:r><w:t>a<`, `<w:p><w:r><w:t>b<`},
+			wantNot: []string{`w:before`},
+		},
+		{
+			name: "an explicit zero",
+			html: `<p style="margin-bottom: 0">a</p><p>b</p>`,
+			want: []string{`<w:spacing w:after="0"/></w:pPr><w:r><w:t>a<`, `<w:p><w:r><w:t>b<`},
+		},
+		{
+			name: "a reset is followed",
+			html: `<style>* { margin: 0 }</style><p>a</p><p>b</p>`,
+			want: []string{`<w:spacing w:after="0"/></w:pPr><w:r><w:t>a<`, `<w:spacing w:after="0"/></w:pPr><w:r><w:t>b<`},
+		},
+		{
+			name: "a margin before a heading combines with its style",
+			html: `<p style="margin-bottom: 12pt">a</p><h2>b</h2>`,
+			want: []string{`<w:spacing w:after="240"/></w:pPr><w:r><w:t>a<`, `<w:pStyle w:val="Heading2"/><w:spacing w:before="40"/>`},
+		},
+		{
+			name: "a heading at the top without its space before",
+			html: `<h2 style="margin-top: 0">t</h2>`,
+			want: []string{`<w:pStyle w:val="Heading2"/><w:spacing w:before="0"/>`},
+		},
+		{
+			name:    "a container's zero does not remove its paragraph's spacing",
+			html:    `<div style="margin-bottom: 0"><p>a</p></div><p>b</p>`,
+			wantNot: []string{`<w:spacing`},
+		},
+		{
+			name: "a container's margin collapses with its first child's",
+			html: `<div style="margin-top: 30pt"><p style="margin-top: 10pt">a</p></div>`,
+			want: []string{`<w:spacing w:before="600"/></w:pPr><w:r><w:t>a<`},
+		},
+		{
+			name: "a container's margin goes below its last child",
+			html: `<div style="margin-bottom: 30pt"><p>a</p><p>b</p></div><p>c</p>`,
+			want: []string{`<w:p><w:r><w:t>a<`, `<w:spacing w:after="600"/></w:pPr><w:r><w:t>b<`, `<w:p><w:r><w:t>c<`},
+		},
+		{
+			name:    "a negative margin",
+			html:    `<p style="margin-bottom: 30pt">a</p><p style="margin-top: -10pt">b</p>`,
+			want:    []string{`<w:spacing w:after="400"/></w:pPr><w:r><w:t>a<`},
+			wantNot: []string{`w:before`},
+		},
+		{
+			name: "the margins of an empty element",
+			html: `<p>a</p><div style="margin: 40pt 0"></div><p>b</p>`,
+			want: []string{`<w:spacing w:after="800"/></w:pPr><w:r><w:t>a<`, `<w:p><w:r><w:t>b<`},
+		},
+		{
+			// List paragraphs have contextual spacing, which would hide it.
+			name: "a list item with a margin",
+			html: `<ul><li>a</li><li style="margin-top: 6pt">b</li><li>c</li></ul>`,
+			want: []string{
+				`<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>a<`,
+				`<w:spacing w:before="120" w:after="0"/><w:contextualSpacing w:val="0"/></w:pPr><w:r><w:t>b<`,
+				`<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>c<`,
+			},
+		},
+		{
+			name: "a list's margin goes on its first item",
+			html: `<p>a</p><ul style="margin-top: 20pt"><li>x</li></ul>`,
+			want: []string{`<w:spacing w:before="240" w:after="160"/><w:contextualSpacing w:val="0"/></w:pPr><w:r><w:t>x<`},
+		},
+		{
+			// Word has no spacing on a table, and the margin replaces the
+			// 8pt that a paragraph after a table gets.
+			name: "a table's margins go on the paragraphs around it",
+			html: `<p>a</p><table style="margin: 20pt 0 30pt"><tr><td>x</td></tr></table><p>b</p>`,
+			want: []string{`<w:spacing w:after="400"/></w:pPr><w:r><w:t>a<`, `</w:tbl><w:p><w:pPr><w:spacing w:before="600"/></w:pPr><w:r><w:t>b<`},
+		},
+		{
+			name: "margins inside a table cell stay inside it",
+			html: `<table><tr><td><p style="margin: 0">x</p><p>y</p></td></tr></table><p>z</p>`,
+			want: []string{`<w:spacing w:after="0"/></w:pPr><w:r><w:t>x<`, `<w:p><w:r><w:t>y<`,
+				`</w:tbl><w:p><w:pPr><w:spacing w:before="160"/></w:pPr><w:r><w:t>z<`},
+		},
+		{
+			name: "margin-right is the right indent",
+			html: `<p style="margin-right: 36pt">a</p>`,
+			want: []string{`<w:ind w:right="720"/>`},
+		},
+		{
+			// Word's left and right indents are the start and end of a
+			// right-to-left paragraph, and CSS left and right are physical.
+			name: "left and right margins of a right-to-left paragraph",
+			html: `<p dir="rtl" style="margin-right: 36pt; margin-left: 18pt">a</p>`,
+			want: []string{`<w:bidi/><w:ind w:left="720" w:right="360"/>`},
+		},
+		{
+			name: "margin-inline-start and margin-inline",
+			html: `<p dir="rtl" style="margin-inline-start: 36pt">a</p><p style="margin-inline: 10pt 20pt">b</p>`,
+			want: []string{`<w:bidi/><w:ind w:left="720"/>`, `<w:ind w:left="200" w:right="400"/>`},
+		},
+		{
+			name: "margins inside a box stay inside it",
+			html: `<p>a</p><div style="margin-top: 20pt; border: 1px solid #000; padding: 4pt"><p style="margin-top: 50pt">box</p></div>`,
+			want: []string{`<w:spacing w:before="240"/>`},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := body(t, tt.html, nil)
+			pos := 0
+			for _, w := range tt.want {
+				i := strings.Index(got[pos:], w)
+				if i < 0 {
+					t.Fatalf("missing (or out of order) %q in:\n%s", w, got)
+				}
+				pos += i + len(w)
+			}
+			for _, w := range tt.wantNot {
+				if strings.Contains(got, w) {
+					t.Errorf("unexpected %q in:\n%s", w, got)
+				}
+			}
+		})
+	}
+}
+
 func TestLineHeight(t *testing.T) {
 	tests := []struct {
 		name, html, want string
@@ -1993,6 +2196,10 @@ td, th { padding: 6px 12px }</style>
 			`<p style="break-inside: avoid; break-before: avoid"><b style="letter-spacing: -0.5pt; font-size: 14pt">a</b></p>` +
 			`<table><thead><tr style="height: 30pt; break-inside: avoid"><th>h</th></tr></thead><tr><td height="40">d</td></tr></table>`},
 		input{name: "borders", html: `<table><tr><td style="border: none">a</td><td style="border-bottom: 0">b</td></tr></table>`},
+		input{name: "margins", html: `<p style="margin-bottom: 24pt">a</p><h2 style="margin-top: 0">b</h2>` +
+			`<ul><li>c</li><li style="margin-top: 6pt">d</li></ul><table style="margin-top: 12pt"><tr><td>e</td></tr></table><p>f</p>`},
+		input{name: "rtl", html: `<table dir="rtl" align="right"><tr><td style="border-left: 3pt solid #ff0000; padding-left: 4pt">a</td><td>b</td></tr></table>` +
+			`<p dir="rtl" style="margin-right: 36pt">c</p><blockquote dir="rtl" style="border-inline-start: 2pt solid #cccccc"><p>d</p></blockquote>`},
 		input{name: "reference", html: refHTML, opts: &Options{Reference: refDocx(t), TOC: true},
 			copied: []string{"header1.xml", "footer2.xml", "fontTable.xml"}},
 	)

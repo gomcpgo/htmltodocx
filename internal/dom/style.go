@@ -83,7 +83,8 @@ type box struct {
 	rowGap      string // row gap as written
 	bg          string // RRGGBB, or "" for transparent
 	bgSet       bool
-	marginLeft  int // twips
+	marginStart int // twips, on the side where the text starts (applyMarginH)
+	marginEnd   int // twips, on the side where it ends
 	autoLeft    bool
 	autoRight   bool
 	breakBefore bool
@@ -371,7 +372,8 @@ func (c *conv) computeStyle(n *html.Node, parent *style) (style, box) {
 	if page {
 		// The page's background, margins, borders and padding are not
 		// paragraph formatting.
-		bx.bg, bx.bgSet, bx.marginLeft = "", false, 0
+		bx.bg, bx.bgSet, bx.marginStart, bx.marginEnd = "", false, 0, 0
+		bx.marginTopSet, bx.marginBottomSet = false, false
 		bx.bStyle, bx.pad, bx.padSet = [4]string{}, [4]float64{}, [4]bool{}
 	}
 	finishColors(&st, &bx)
@@ -812,6 +814,31 @@ func sideIndex(name string) int {
 	return -1
 }
 
+// logicalSides reads the side in the name of a logical border property, such
+// as border-inline-start-width, as the physical sides it stands for in the
+// direction of the text, and returns the rest of the name.
+func logicalSides(rest string, rtl bool) ([]int, string, bool) {
+	for _, l := range [...]struct {
+		name  string
+		sides []int
+	}{
+		{"inline-start", []int{startSide(rtl)}},
+		{"inline-end", []int{endSide(rtl)}},
+		{"block-start", []int{model.Top}},
+		{"block-end", []int{model.Bottom}},
+		{"inline", []int{startSide(rtl), endSide(rtl)}},
+		{"block", []int{model.Top, model.Bottom}},
+	} {
+		if rest == l.name {
+			return l.sides, "", true
+		}
+		if strings.HasPrefix(rest, l.name+"-") {
+			return l.sides, rest[len(l.name)+1:], true
+		}
+	}
+	return nil, "", false
+}
+
 // applyBorder handles every border-* property. It reports whether prop was
 // one of them.
 func (c *conv) applyBorder(st *style, bx *box, prop, val string) bool {
@@ -822,7 +849,9 @@ func (c *conv) applyBorder(st *style, bx *box, prop, val string) bool {
 	rest := strings.TrimPrefix(strings.TrimPrefix(prop, "border"), "-")
 	sides := []int{model.Top, model.Left, model.Bottom, model.Right}
 	part := rest
-	if i := strings.IndexByte(rest, '-'); i >= 0 {
+	if ls, p, ok := logicalSides(rest, st.rtl); ok {
+		sides, part = ls, p
+	} else if i := strings.IndexByte(rest, '-'); i >= 0 {
 		if s := sideIndex(rest[:i]); s >= 0 {
 			sides, part = []int{s}, rest[i+1:]
 		}
@@ -858,9 +887,16 @@ func (c *conv) applyBorder(st *style, bx *box, prop, val string) bool {
 		}
 	case "style", "width", "color":
 		vals := [4]string{val, val, val, val}
-		if len(sides) == 4 {
+		switch f := css.Fields(val); len(sides) {
+		case 4:
 			var ok bool
-			if vals, ok = expand4(css.Fields(val)); !ok {
+			if vals, ok = expand4(f); !ok {
+				return true
+			}
+		case 2: // border-inline-width and the like: start, then end
+			if len(f) == 2 {
+				vals[sides[0]], vals[sides[1]] = f[0], f[1]
+			} else if len(f) != 1 {
 				return true
 			}
 		}
@@ -1055,12 +1091,16 @@ func (c *conv) applyDecl(st *style, bx *box, parent *style, d css.Decl) {
 		}
 	case "padding-top", "padding-block-start":
 		c.applyPadding(st, bx, model.Top, lv)
-	case "padding-right", "padding-inline-end":
+	case "padding-right":
 		c.applyPadding(st, bx, model.Right, lv)
+	case "padding-inline-end":
+		c.applyPadding(st, bx, endSide(st.rtl), lv)
 	case "padding-bottom", "padding-block-end":
 		c.applyPadding(st, bx, model.Bottom, lv)
-	case "padding-left", "padding-inline-start":
+	case "padding-left":
 		c.applyPadding(st, bx, model.Left, lv)
+	case "padding-inline-start":
+		c.applyPadding(st, bx, startSide(st.rtl), lv)
 	case "padding-inline", "padding-block":
 		// One value for both sides, or start then end.
 		f := css.Fields(lv)
@@ -1068,21 +1108,30 @@ func (c *conv) applyDecl(st *style, bx *box, parent *style, d css.Decl) {
 			f = append(f, f[0])
 		}
 		if len(f) == 2 {
-			start, end := model.Left, model.Right
+			start, end := startSide(st.rtl), endSide(st.rtl)
 			if d.Prop == "padding-block" {
 				start, end = model.Top, model.Bottom
 			}
 			c.applyPadding(st, bx, start, f[0])
 			c.applyPadding(st, bx, end, f[1])
 		}
-	case "margin-left", "margin-inline-start":
-		c.applyMarginLeft(st, bx, lv)
-	case "margin-right", "margin-inline-end":
-		bx.autoRight = lv == "auto"
+	case "margin-left":
+		c.applyMarginH(st, bx, st.rtl, lv)
+	case "margin-right":
+		c.applyMarginH(st, bx, !st.rtl, lv)
+	case "margin-inline-start":
+		c.applyMarginH(st, bx, false, lv)
+	case "margin-inline-end":
+		c.applyMarginH(st, bx, true, lv)
+	case "margin-inline":
+		if f := css.Fields(lv); len(f) == 1 || len(f) == 2 {
+			c.applyMarginH(st, bx, false, f[0])
+			c.applyMarginH(st, bx, true, f[len(f)-1])
+		}
 	case "margin":
 		if v, ok := expand4(css.Fields(lv)); ok {
-			c.applyMarginLeft(st, bx, v[model.Left])
-			bx.autoRight = v[model.Right] == "auto"
+			c.applyMarginH(st, bx, st.rtl, v[model.Left])
+			c.applyMarginH(st, bx, !st.rtl, v[model.Right])
 			c.applyMarginV(st, bx, model.Top, v[model.Top])
 			c.applyMarginV(st, bx, model.Bottom, v[model.Bottom])
 		}
@@ -1207,15 +1256,49 @@ func (c *conv) applyPadding(st *style, bx *box, side int, v string) {
 	}
 }
 
-func (c *conv) applyMarginLeft(st *style, bx *box, v string) {
+// applyMarginH records a left or right margin on the start or the end side
+// of the element's text. auto is kept by its physical side, for centring
+// and right alignment.
+func (c *conv) applyMarginH(st *style, bx *box, end bool, v string) {
+	left := end == st.rtl
 	if v == "auto" {
-		bx.autoLeft, bx.marginLeft = true, 0
+		if left {
+			bx.autoLeft = true
+		} else {
+			bx.autoRight = true
+		}
+		v = "0"
+	} else if left {
+		bx.autoLeft = false
+	} else {
+		bx.autoRight = false
+	}
+	tw, ok := c.lengthTwips(v, st.emPt)
+	if !ok {
 		return
 	}
-	bx.autoLeft = false
-	if tw, ok := c.lengthTwips(v, st.emPt); ok {
-		bx.marginLeft = max(0, min(tw, maxIndent))
+	tw = max(0, min(tw, maxIndent))
+	if end {
+		bx.marginEnd = tw
+	} else {
+		bx.marginStart = tw
 	}
+}
+
+// startSide and endSide are the physical sides where a line of text starts
+// and ends.
+func startSide(rtl bool) int {
+	if rtl {
+		return model.Right
+	}
+	return model.Left
+}
+
+func endSide(rtl bool) int {
+	if rtl {
+		return model.Left
+	}
+	return model.Right
 }
 
 // linkColorKeyword handles `color: inherit` and its relatives on a link. A
@@ -1237,8 +1320,7 @@ func (c *conv) linkColorKeyword(st *style, parent *style, kw string) {
 	st.colorA = 0
 }
 
-// applyMarginV records a top or bottom margin. Only whether it leaves space
-// is used, so auto and negative margins count as none.
+// applyMarginV records a top or bottom margin. auto counts as none.
 func (c *conv) applyMarginV(st *style, bx *box, side int, v string) {
 	tw, ok := 0, v == "auto"
 	if !ok {
@@ -1247,10 +1329,11 @@ func (c *conv) applyMarginV(st *style, bx *box, side int, v string) {
 	if !ok {
 		return
 	}
+	tw = max(-maxSpace, min(tw, maxSpace))
 	if side == model.Top {
-		bx.marginTop, bx.marginTopSet = max(tw, 0), true
+		bx.marginTop, bx.marginTopSet = tw, true
 	} else {
-		bx.marginBottom, bx.marginBottomSet = max(tw, 0), true
+		bx.marginBottom, bx.marginBottomSet = tw, true
 	}
 }
 
