@@ -434,13 +434,18 @@ type RunProps struct {
 	Bold       Tri
 	Italic     Tri
 	Underline  Tri
-	Strike     Tri
-	SmallCaps  Tri
-	Caps       Tri
-	Color      string // RRGGBB; "auto" for Word's automatic colour, over a character style's; "" for unset
-	Shade      string // RRGGBB
-	Vert       int8
-	RTL        bool
-	Lang       string
-	Spacing    int // letter spacing in twentieths of a point
+	// UnderlineStyle is "" for a plain line, or "double", "dotted", "dash" or
+	// "wave", and UnderlineColor its RRGGBB, or "" for that of the text.
+	UnderlineStyle string
+	UnderlineColor string
+	Strike         Tri
+	DoubleStrike   bool // the line of Strike is double
+	SmallCaps      Tri
+	Caps           Tri
+	Color          string // RRGGBB; "auto" for Word's automatic colour, over a character style's; "" for unset
+	Shade          string // RRGGBB
+	Vert           int8
+	RTL            bool
+	Lang           string
+	Spacing        int // letter spacing in twentieths of a point
 }

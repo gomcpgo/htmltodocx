@@ -421,3 +421,29 @@ func TestFootnotes(t *testing.T) {
 		t.Error("footnotes.xml without footnotes")
 	}
 }
+
+// The kind and the colour of an underline are kept, and a double line through
+// the text.
+func TestTextDecoration(t *testing.T) {
+	tests := []struct{ html, want string }{
+		{`<u>x</u>`, `<w:u w:val="single"/>`},
+		{`<u style="text-decoration: underline double #ff0000">x</u>`, `<w:u w:val="double" w:color="FF0000"/>`},
+		{`<span style="text-decoration: underline wavy">x</span>`, `<w:u w:val="wave"/>`},
+		{`<u style="text-decoration-style: dotted; text-decoration-color: rgb(0, 128, 0)">x</u>`, `<w:u w:val="dotted" w:color="008000"/>`},
+		{`<span style="text-decoration-line: underline; text-decoration-style: dashed">x</span>`, `<w:u w:val="dash"/>`},
+		{`<u style="text-decoration: underline blue">x</u>`, `<w:u w:val="single" w:color="0000FF"/>`},
+		{`<u style="text-decoration-style: double; text-decoration: underline">x</u>`, `<w:u w:val="single"/>`},
+		{`<u style="text-decoration-style: double"><span>x</span></u>`, `<w:u w:val="double"/>`},
+		{`<span style="text-decoration: underline wavy"><u>x</u></span>`, `<w:u w:val="single"/>`},
+		{`<a href="https://example.com/" style="text-decoration-style: dotted">x</a>`, `<w:rStyle w:val="Hyperlink"/><w:u w:val="dotted"/>`},
+		{`<s>x</s>`, `<w:strike/>`},
+		{`<s style="text-decoration-style: double">x</s>`, `<w:dstrike/>`},
+		{`<span style="text-decoration: line-through double">x</span>`, `<w:dstrike/>`},
+		{`<u><s style="text-decoration-style: double">x</s></u>`, `<w:dstrike/><w:u w:val="single"/>`},
+	}
+	for _, tt := range tests {
+		if got := body(t, "<p>"+tt.html+"</p>", nil); !strings.Contains(got, "<w:rPr>"+tt.want+"</w:rPr>") {
+			t.Errorf("%s: got %s, want %s", tt.html, got, tt.want)
+		}
+	}
+}

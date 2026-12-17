@@ -34,6 +34,8 @@ type style struct {
 	colorA float64
 
 	bold, italic, underline, strike model.Tri
+	underlineStyle, underlineColor  string // see model.RunProps
+	doubleStrike                    bool
 	smallCaps, caps                 model.Tri
 	lower                           bool // text-transform: lowercase
 	color                           string
@@ -96,6 +98,12 @@ type box struct {
 	hasHeight   bool
 	valign      string
 	tableAlign  string
+
+	// The lines that the element itself draws through or under its text, and
+	// how they look.
+	underline, strike bool
+	lineStyle         string // text-decoration-style, or "" for solid
+	lineColor         string // text-decoration-color as RRGGBB, or ""
 
 	// break-before, break-after and break-inside: avoid.
 	avoidBefore bool
@@ -225,9 +233,9 @@ func (c *conv) computeStyle(n *html.Node, parent *style) (style, box) {
 	case "i", "em", "cite", "var", "dfn", "address":
 		st.italic = model.On
 	case "u", "ins":
-		st.underline = model.On
+		st.underline, bx.underline = model.On, true
 	case "s", "strike", "del":
-		st.strike = model.On
+		st.strike, bx.strike = model.On, true
 	case "sub":
 		st.vert = model.VertSub
 	case "sup":
@@ -274,7 +282,7 @@ func (c *conv) computeStyle(n *html.Node, parent *style) (style, box) {
 	case "a":
 		if hasAttr(n, "href") {
 			// The Hyperlink character style supplies colour and underline.
-			st.color, st.underline, st.inLink = "", model.Unset, true
+			st.color, st.underline, st.inLink, bx.underline = "", model.Unset, true, true
 		}
 	case "ul", "menu", "dir":
 		st.listStyle, st.listText = model.NumBullet, ""
@@ -434,8 +442,18 @@ func (c *conv) applyAuthorStyles(st *style, bx *box, parent *style, inline []css
 }
 
 // finishColors records the element's background as the backdrop of its
-// content and blends a translucent text colour over it.
+// content, blends a translucent text colour over it, and gives the lines that
+// the element draws under or through its text their look.
 func finishColors(st *style, bx *box) {
+	if bx.underline {
+		st.underlineStyle, st.underlineColor = bx.lineStyle, bx.lineColor
+		if bx.lineStyle != "" || bx.lineColor != "" {
+			st.underline = model.On // also over the plain line of a link
+		}
+	}
+	if bx.strike {
+		st.doubleStrike = bx.lineStyle == "double"
+	}
 	if bx.bgSet && bx.bg != "" {
 		st.backdrop = bx.bg
 	}
@@ -1046,16 +1064,33 @@ func (c *conv) applyDecl(st *style, bx *box, parent *style, d css.Decl) {
 		case "none":
 			st.caps, st.lower = turnOff(st.caps, false), false
 		}
-	case "text-decoration", "text-decoration-line":
+	case "text-decoration", "text-decoration-line", "text-decoration-style", "text-decoration-color":
+		if d.Prop == "text-decoration" {
+			bx.lineStyle, bx.lineColor = "", ""
+		}
 		for _, t := range css.Fields(lv) {
 			switch t {
 			case "underline":
-				st.underline = model.On
+				st.underline, bx.underline = model.On, true
 			case "line-through":
-				st.strike = model.On
+				st.strike, bx.strike = model.On, true
 			case "none":
-				st.underline = turnOff(st.underline, st.inLink)
-				st.strike = turnOff(st.strike, false)
+				st.underline, bx.underline = turnOff(st.underline, st.inLink), false
+				st.strike, bx.strike = turnOff(st.strike, false), false
+			case "solid":
+				bx.lineStyle = ""
+			case "double", "dotted":
+				bx.lineStyle = t
+			case "dashed":
+				bx.lineStyle = "dash"
+			case "wavy":
+				bx.lineStyle = "wave"
+			case "currentcolor":
+				bx.lineColor = ""
+			default:
+				if col, ok := css.ParseColor(t); ok && col.A > 0 {
+					bx.lineColor = col.Over(backdropColor(st.backdrop)).Hex()
+				}
 			}
 		}
 	case "text-align":

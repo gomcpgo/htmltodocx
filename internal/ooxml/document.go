@@ -422,7 +422,11 @@ func (d *docWriter) runProps(rp *model.RunProps, inLink bool) {
 	b.toggle("iCs", rp.Italic)
 	b.toggle("caps", rp.Caps)
 	b.toggle("smallCaps", rp.SmallCaps)
-	b.toggle("strike", rp.Strike)
+	if rp.DoubleStrike && rp.Strike == model.On {
+		b.toggle("dstrike", rp.Strike)
+	} else {
+		b.toggle("strike", rp.Strike)
+	}
 	if rp.Color != "" {
 		b.s(`<w:color w:val="`, rp.Color, `"/>`)
 	}
@@ -440,7 +444,15 @@ func (d *docWriter) runProps(rp *model.RunProps, inLink bool) {
 	}
 	switch rp.Underline {
 	case model.On:
-		b.s(`<w:u w:val="single"/>`)
+		style := rp.UnderlineStyle
+		if style == "" {
+			style = "single"
+		}
+		b.s(`<w:u w:val="`, style, `"`)
+		if rp.UnderlineColor != "" {
+			b.s(` w:color="`, rp.UnderlineColor, `"`)
+		}
+		b.s(`/>`)
 	case model.Off:
 		b.s(`<w:u w:val="none"/>`)
 	}

@@ -1149,6 +1149,11 @@ func (c *conv) runProps(bc *bctx) model.RunProps {
 		Italic:    st.italic,
 		Underline: st.underline,
 		Strike:    st.strike,
+
+		UnderlineStyle: st.underlineStyle,
+		UnderlineColor: st.underlineColor,
+		DoubleStrike:   st.doubleStrike,
+
 		SmallCaps: st.smallCaps,
 		Caps:      st.caps,
 		Color:     st.color,
