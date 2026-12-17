@@ -87,10 +87,13 @@ type item struct {
 }
 
 type paraBuilder struct {
-	props     model.ParaProps
-	owner     int // the block element that made the paragraph
-	items     []item
-	mark      *mark
+	props model.ParaProps
+	owner int // the block element that made the paragraph
+	items []item
+	mark  *mark
+	// The font and size of the text where the paragraph began.
+	font      string
+	halfPt    int
 	lastSpace bool // the next collapsible space would be redundant
 	// spaceAfterBox is set when an inline-block box has just ended: if the
 	// next text starts with a letter or digit, a space keeps the two apart.
@@ -1083,7 +1086,10 @@ func (c *conv) ensurePara(bc *bctx) {
 	if c.para != nil {
 		return
 	}
-	p := &paraBuilder{lastSpace: true, owner: bc.owner}
+	p := &paraBuilder{lastSpace: true, owner: bc.owner, font: bc.st.font}
+	if bc.st.sizeSet {
+		p.halfPt = int(math.Round(bc.st.emPt * 2))
+	}
 	font := bc.st.font
 	if font == "" && bc.paraStyle == model.StyleSourceCode {
 		font = model.MonoFont
@@ -1349,6 +1355,9 @@ func (c *conv) flushPara() {
 			c.pendingBreak = true
 		}
 		return
+	}
+	if !content {
+		para.Props.MarkFont, para.Props.MarkHalfPt = p.font, p.halfPt
 	}
 	if p.mark != nil {
 		c.marks[para] = p.mark

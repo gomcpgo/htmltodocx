@@ -270,6 +270,9 @@ func (d *docWriter) paragraph(p *model.Paragraph, afterTable bool) {
 		}
 		b.s(`<w:jc w:val="`, al, `"/>`)
 	}
+	if pp.MarkFont != "" || pp.MarkHalfPt > 0 {
+		d.runProps(&model.RunProps{Font: pp.MarkFont, SizeHalfPt: pp.MarkHalfPt}, false)
+	}
 	if b.Len() == empty {
 		b.Truncate(mark)
 	} else {

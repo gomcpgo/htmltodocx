@@ -447,3 +447,21 @@ func TestTextDecoration(t *testing.T) {
 		}
 	}
 }
+
+// Word takes the height of an empty paragraph from its mark.
+func TestEmptyParagraphSize(t *testing.T) {
+	tests := []struct{ html, want string }{
+		{`<p><br></p>`, `<w:p></w:p>`},
+		{`<p style="font-size: 24pt"><br></p>`, `<w:p><w:pPr><w:rPr><w:sz w:val="48"/><w:szCs w:val="48"/></w:rPr></w:pPr></w:p>`},
+		{`<p style="font-size: 6pt"><br></p>`, `<w:p><w:pPr><w:rPr><w:sz w:val="12"/><w:szCs w:val="12"/></w:rPr></w:pPr></w:p>`},
+		{`<p style="text-align: center; font-family: Georgia"><br></p>`, `<w:jc w:val="center"/><w:rPr><w:rFonts w:ascii="Georgia" w:hAnsi="Georgia" w:eastAsia="Georgia" w:cs="Georgia"/></w:rPr></w:pPr></w:p>`},
+		{`<p><span style="font-size: 24pt"><br></span></p>`, `<w:rPr><w:sz w:val="48"/><w:szCs w:val="48"/></w:rPr></w:pPr></w:p>`},
+		{`<h1><br></h1>`, `<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr></w:p>`},
+		{`<p style="font-size: 24pt">x</p>`, `<w:p><w:r><w:rPr><w:sz w:val="48"/><w:szCs w:val="48"/></w:rPr><w:t>x</w:t></w:r></w:p>`},
+	}
+	for _, tt := range tests {
+		if got := body(t, tt.html, nil); !strings.Contains(got, tt.want) {
+			t.Errorf("%s: got %s, want %s", tt.html, got, tt.want)
+		}
+	}
+}

@@ -257,6 +257,10 @@ type ParaProps struct {
 	PageBreakBefore bool
 	Bidi            bool
 	Num             *NumRef
+	// MarkFont and MarkHalfPt are the font and size of the paragraph mark,
+	// which give an empty paragraph its height, or unset for the style's.
+	MarkFont   string
+	MarkHalfPt int
 	// Spacer marks an empty paragraph one point high that keeps two shaded
 	// blocks apart; only Shade applies to it.
 	Spacer bool
