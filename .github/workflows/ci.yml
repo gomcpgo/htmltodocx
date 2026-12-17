@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test (${{ matrix.os }}, Go ${{ matrix.go }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest Go version that the module supports.
+          - { os: ubuntu-latest, go: go.mod }
+          - { os: ubuntu-latest, go: stable }
+          - { os: macos-latest, go: stable }
+          - { os: windows-latest, go: stable }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        if: matrix.go == 'go.mod'
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-go@v7
+        if: matrix.go != 'go.mod'
+        with:
+          go-version: ${{ matrix.go }}
+      - run: go version
+      - run: go vet ./...
+      - run: go test ./...
+
+  checks:
+    name: format, race, builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+      - name: gofmt
+        run: |
+          files=$(gofmt -l .)
+          if [ -n "$files" ]; then
+            echo "not formatted with gofmt:"
+            echo "$files"
+            exit 1
+          fi
+      - name: Race detector
+        # -short leaves out the tests that time the converter, which the race
+        # detector slows down unevenly.
+        run: go test -race -short ./...
+      - name: Build without cgo for every target
+        run: |
+          for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
+            echo "$target"
+            CGO_ENABLED=0 GOOS=${target%/*} GOARCH=${target#*/} go build ./...
+          done

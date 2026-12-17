@@ -228,6 +228,9 @@ func TestParseXML(t *testing.T) {
 
 // Hostile drawings finish quickly.
 func TestRenderLimits(t *testing.T) {
+	if testing.Short() {
+		t.Skip("measures time")
+	}
 	cases := map[string]string{
 		"rects": `<svg viewBox="0 0 1000 1000">` + strings.Repeat(`<rect width="1000" height="1000"/>`, 15000) + `</svg>`,
 		"usebomb": `<svg viewBox="0 0 10 10"><g id="a0"><rect width="10" height="10"/></g>` + func() string {

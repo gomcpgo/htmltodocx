@@ -11,6 +11,9 @@ import (
 // TestPathologicalInputs feeds the converter inputs built to provoke
 // quadratic behaviour. Each must finish quickly; run with -v to see timings.
 func TestPathologicalInputs(t *testing.T) {
+	if testing.Short() {
+		t.Skip("measures time")
+	}
 	cases := map[string]string{
 		"fragments":  "<p>" + strings.Repeat("a<x></x>", 30000),
 		"spans":      "<p>" + strings.Repeat("<b>a</b><i>b</i>", 11000),

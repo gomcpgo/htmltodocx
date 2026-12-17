@@ -2,11 +2,12 @@ package dom
 
 import "github.com/gomcpgo/htmltodocx/internal/model"
 
-// Vertical margins (docs/margins.md). CSS collapses the margins between two
-// blocks and Word adds the space after one paragraph to the space before the
-// next, so the margins that meet between two blocks are recorded while the
-// document is converted, and once a list of blocks is complete spaceBlocks
-// writes spacing that adds up to the distance a browser leaves.
+// Vertical margins (docs/margins.md). Between two paragraphs Word leaves the
+// larger of the space after the first and the space before the second, as CSS
+// does with margins. But a margin of CSS can also belong to an element around
+// the paragraph, be negative, or meet a table, so the margins that meet
+// between two blocks are recorded while the document is converted, and once a
+// list of blocks is complete spaceBlocks writes the spacing.
 
 // vmargin is a set of margins that collapse into one distance, in twips: the
 // largest positive one plus the most negative one. set is false while it
@@ -93,8 +94,11 @@ func (c *conv) newBlockList() (restore func()) {
 // which keep shaded blocks apart, are left as they are.
 func (c *conv) spaceBlocks(blocks []model.Block) {
 	var list []model.Block
+	apart := map[int]bool{} // the blocks that come after a spacer
 	for _, b := range blocks {
-		if p, ok := b.(*model.Paragraph); !ok || !p.Props.Spacer {
+		if p, ok := b.(*model.Paragraph); ok && p.Props.Spacer {
+			apart[len(list)] = true
+		} else {
 			list = append(list, b)
 		}
 	}
@@ -105,7 +109,7 @@ func (c *conv) spaceBlocks(blocks []model.Block) {
 		return list[i]
 	}
 	for i := 0; i <= len(list); i++ {
-		c.spaceBetween(at(i-1), at(i))
+		c.spaceBetween(at(i-1), at(i), apart[i])
 	}
 	// A contextual style hides spacing between paragraphs of the same
 	// style, so a paragraph that sets its own turns that off and states
@@ -128,8 +132,9 @@ func (c *conv) spaceBlocks(blocks []model.Block) {
 
 // spaceBetween writes the spacing between two neighbouring blocks, either of
 // which may be nil at the start or end of the list. Where neither has a CSS
-// margin on that side, the spacing of their styles stays as it is.
-func (c *conv) spaceBetween(prev, next model.Block) {
+// margin on that side, the spacing of their styles stays as it is. apart says
+// that there is a spacer between them.
+func (c *conv) spaceBetween(prev, next model.Block, apart bool) {
 	var bottom, top vmargin
 	pe, ne := c.edges[prev], c.edges[next]
 	if pe != nil {
@@ -154,9 +159,14 @@ func (c *conv) spaceBetween(prev, next model.Block) {
 	dist := min(max(gap.size(), 0), maxSpace)
 	switch {
 	case pp != nil && np != nil:
-		after := min(max(bottom.size(), 0), dist)
+		// Only a negative margin makes the distance smaller than either.
+		after, before := min(max(bottom.size(), 0), dist), min(max(top.size(), 0), dist)
+		if apart {
+			// The spacer keeps the two spaces apart, so they add up.
+			before = dist - after
+		}
 		setSpace(&pp.Props.SpaceAfter, &pp.Props.SpaceAfterSet, after, styleAfter(pp, next))
-		setSpace(&np.Props.SpaceBefore, &np.Props.SpaceBeforeSet, dist-after, styleBefore(np, prev))
+		setSpace(&np.Props.SpaceBefore, &np.Props.SpaceBeforeSet, before, styleBefore(np, prev))
 	case pp != nil:
 		// A table or rule cannot carry spacing, so the paragraph before it
 		// takes all of it.
