@@ -25,7 +25,9 @@ type pkgState struct {
 	media     []*media
 	mediaByID map[*model.ImageData]*media
 	bookmarks int
-	drawings  int
+	// openBookmarks holds the ids of bookmarks whose end is still to come.
+	openBookmarks map[string]int
+	drawings      int
 
 	tocEntries map[*model.Paragraph]*tocEntry // headings listed in a table of contents
 	tocOrder   []*tocEntry
@@ -42,7 +44,7 @@ type pkgState struct {
 }
 
 func newPkgState() *pkgState {
-	return &pkgState{mediaByID: map[*model.ImageData]*media{}}
+	return &pkgState{mediaByID: map[*model.ImageData]*media{}, openBookmarks: map[string]int{}}
 }
 
 // docWriter builds one part, such as word/document.xml, and collects the
@@ -323,8 +325,17 @@ func (d *docWriter) inlines(ins []model.Inline, inLink bool) {
 			b.i(d.bookmarks)
 			b.s(`" w:name="`)
 			b.esc(v.Name)
-			b.s(`"/><w:bookmarkEnd w:id="`)
+			b.s(`"/>`)
+			if v.Open {
+				d.openBookmarks[v.Name] = d.bookmarks
+				continue
+			}
+			b.s(`<w:bookmarkEnd w:id="`)
 			b.i(d.bookmarks)
+			b.s(`"/>`)
+		case *model.BookmarkEnd:
+			b.s(`<w:bookmarkEnd w:id="`)
+			b.i(d.openBookmarks[v.Name])
 			b.s(`"/>`)
 		case *model.Image:
 			d.image(v)

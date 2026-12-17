@@ -2197,7 +2197,8 @@ td, th { padding: 6px 12px }</style>
 			`<ol class="c" start="3"><li>e<ol><li><p>f</p><p style="margin-left: 9pt">g</p></li></ol></li></ol><ol class="c" data-continue><li data-no-number><ol><li>h</li></ol></li></ol>` +
 			`<style>h3{counter-increment:k;text-indent:72pt} h3::before{position:absolute;left:36pt;content:"Article " counter(n1,upper-roman) "." counter(k);color:#ff0000;background:#eeeeee}</style><h3>i</h3><h3 style="margin-left:0">j</h3>` +
 			`<style>@counter-style p{system:extends lower-alpha;prefix:"(";suffix:")"}</style><ol style="list-style:p;padding-left:20pt"><li>k</li></ol>`},
-		input{name: "text", html: `<p><b><s style="text-decoration: line-through underline double #ff0000; color: #00ff00; letter-spacing: 1pt">a</s></b></p>`},
+		input{name: "text", html: `<p><b><s style="text-decoration: line-through underline double #ff0000; color: #00ff00; letter-spacing: 1pt">a</s></b></p>` +
+			`<p style="font-size: 24pt; text-align: center"><br></p><p>a <span id="b">b <a href="#b">c</a></span></p>`},
 		input{name: "borders", html: `<table><tr><td style="border: none">a</td><td style="border-bottom: 0">b</td></tr></table>`},
 		input{name: "margins", html: `<p style="margin-bottom: 24pt">a</p><h2 style="margin-top: 0">b</h2>` +
 			`<ul><li>c</li><li style="margin-top: 6pt">d</li></ul><table style="margin-top: 12pt"><tr><td>e</td></tr></table><p>f</p>`},

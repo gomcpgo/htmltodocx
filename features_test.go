@@ -465,3 +465,29 @@ func TestEmptyParagraphSize(t *testing.T) {
 		}
 	}
 }
+
+// The bookmark of an inline element is around its text.
+func TestInlineBookmarks(t *testing.T) {
+	const start, end = `<w:bookmarkStart w:id="1" w:name="b"/>`, `<w:bookmarkEnd w:id="1"/>`
+	tests := []struct{ name, html, want string }{
+		{"text", `<p>a <span id="b">target</span> c</p>`, `<w:r><w:t xml:space="preserve">a </w:t></w:r>` + start + `<w:r><w:t>target</w:t></w:r>` + end + `<w:r><w:t xml:space="preserve"> c</w:t></w:r>`},
+		{"at the start of a paragraph", `<p><span id="b">target</span> c</p>`, `<w:p>` + start + `<w:r><w:t>target</w:t></w:r>` + end},
+		{"formatting in it", `<p><span id="b">x <b>y</b></span>z</p>`, start + `<w:r><w:t xml:space="preserve">x </w:t></w:r><w:r><w:rPr><w:b/><w:bCs/></w:rPr><w:t>y</w:t></w:r>` + end + `<w:r><w:t>z</w:t></w:r>`},
+		{"without text", `<p>a<span id="b"></span>c</p>`, `<w:r><w:t>a</w:t></w:r>` + start + end + `<w:r><w:t>c</w:t></w:r>`},
+		{"a line break and spaces", `<p>a <span id="b"> x <br></span>y</p>`, start + `<w:r><w:t>x</w:t></w:r><w:r><w:br/></w:r>` + end + `<w:r><w:t>y</w:t></w:r>`},
+		{"in a link", `<p><a href="https://example.com/">x <span id="b">y</span> z</a></p>`, `<w:t xml:space="preserve">x </w:t></w:r>` + start + `<w:r><w:rPr><w:rStyle w:val="Hyperlink"/></w:rPr><w:t>y</w:t></w:r>` + end + `<w:r><w:rPr><w:rStyle w:val="Hyperlink"/></w:rPr><w:t xml:space="preserve"> z</w:t></w:r></w:hyperlink>`},
+		{"around a link", `<p><span id="b">x <a href="https://example.com/">y</a></span> z</p>`, `<w:t>y</w:t></w:r></w:hyperlink>` + end + `<w:r><w:t xml:space="preserve"> z`},
+		{"a named anchor", `<p><a name="b">x</a> y</p>`, start + `<w:r><w:t>x</w:t></w:r>` + end},
+		{"around paragraphs", `<span id="b"><p>x</p><p>y</p></span>`, `<w:p>` + start + end + `<w:r><w:t>x</w:t></w:r></w:p>`},
+	}
+	for _, tt := range tests {
+		parts := convert(t, tt.html+`<p><a href="#b">go</a></p>`, nil)
+		checkPackage(t, parts)
+		if got := string(parts["word/document.xml"]); !strings.Contains(got, tt.want) {
+			t.Errorf("%s: got %s\nwant %s", tt.name, got[strings.Index(got, "<w:body>"):], tt.want)
+		}
+		if got := string(parts["word/document.xml"]); strings.Count(got, "<w:bookmarkStart") != 1 || strings.Count(got, "<w:bookmarkEnd") != 1 {
+			t.Errorf("%s: a bookmark without a start or an end", tt.name)
+		}
+	}
+}

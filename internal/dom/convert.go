@@ -72,6 +72,7 @@ const (
 	itemBreak
 	itemImage
 	itemBookmark
+	itemBookmarkEnd
 	itemTab
 	itemNoteRef
 )
@@ -87,10 +88,11 @@ type item struct {
 }
 
 type paraBuilder struct {
-	props model.ParaProps
-	owner int // the block element that made the paragraph
-	items []item
-	mark  *mark
+	props     model.ParaProps
+	owner     int // the block element that made the paragraph
+	items     []item
+	bookmarks map[string]bool // those that began here, and have not ended
+	mark      *mark
 	// The font and size of the text where the paragraph began.
 	font      string
 	halfPt    int
@@ -607,6 +609,10 @@ func (c *conv) generic(n *html.Node, bc bctx, st style, bx box, quote bool) {
 	if quote {
 		c.text("”", &bc)
 	}
+	if n.Data == "a" {
+		c.endBookmark(attr(n, "name"), &bc)
+	}
+	c.endBookmark(attr(n, "id"), &bc)
 	if bx.inlineBox && c.para != nil {
 		c.para.spaceAfterBox = true
 	}
@@ -1056,7 +1062,7 @@ func (c *conv) preformatted(n *html.Node, bc bctx) {
 	}
 	for i := len(p.items) - 1; i >= 0; i-- {
 		it := &p.items[i]
-		if it.kind == itemBookmark {
+		if it.isBookmark() {
 			continue
 		}
 		if n := len(it.text); it.kind == itemText && n > 0 && it.text[n-1] == '\n' {
@@ -1137,7 +1143,7 @@ func (c *conv) ensurePara(bc *bctx) {
 		c.pendingNum = nil
 	}
 	for _, name := range c.pendingBookmarks {
-		p.items = append(p.items, item{kind: itemBookmark, text: []byte(name)})
+		p.bookmark(name)
 	}
 	c.pendingBookmarks = c.pendingBookmarks[:0]
 	if c.carry != nil {
@@ -1265,7 +1271,7 @@ func (c *conv) addText(s string, bc *bctx, pre bool) {
 func (p *paraBuilder) trimTrailing() {
 	for i := len(p.items) - 1; i >= 0; i-- {
 		it := &p.items[i]
-		if it.kind == itemBookmark {
+		if it.isBookmark() {
 			continue
 		}
 		if it.kind != itemText || it.pre {
@@ -1296,7 +1302,7 @@ func (c *conv) flushPara() {
 	// A line break at the very end of a block adds no line in a browser,
 	// unless it is all the block contains.
 	for i := len(p.items) - 1; i >= 0; i-- {
-		if p.items[i].kind == itemBookmark {
+		if p.items[i].isBookmark() {
 			continue
 		}
 		if p.items[i].kind == itemBreak {
@@ -1311,6 +1317,12 @@ func (c *conv) flushPara() {
 	var cur *model.Link
 	var curRef *linkRef
 	content := false
+	ended := map[string]bool{}
+	for i := range p.items {
+		if p.items[i].kind == itemBookmarkEnd {
+			ended[string(p.items[i].text)] = true
+		}
+	}
 	for i := range p.items {
 		it := &p.items[i]
 		var in model.Inline
@@ -1328,12 +1340,18 @@ func (c *conv) flushPara() {
 			in = it.img
 			content = true
 		case itemBookmark:
-			in = &model.Bookmark{Name: string(it.text)}
+			in = &model.Bookmark{Name: string(it.text), Open: ended[string(it.text)]}
+		case itemBookmarkEnd:
+			in = &model.BookmarkEnd{Name: string(it.text)}
 		case itemNoteRef:
 			in = &model.FootnoteRef{ID: it.note}
 			content = true
 		}
-		if it.kind != itemBookmark && it.link != curRef {
+		if it.kind == itemBookmarkEnd && it.link == nil {
+			// The element that ends here is around the link before it.
+			cur, curRef = nil, nil
+		}
+		if !it.isBookmark() && it.link != curRef {
 			cur, curRef = nil, it.link
 			if it.link != nil {
 				cur = &model.Link{URL: it.link.url, Anchor: it.link.anchor, Tooltip: it.link.tooltip}
@@ -1349,7 +1367,9 @@ func (c *conv) flushPara() {
 	if !content && !p.force {
 		// Nothing to show: hand what the paragraph was carrying to the next.
 		for i := range p.items {
-			c.pendingBookmarks = append(c.pendingBookmarks, string(p.items[i].text))
+			if p.items[i].kind == itemBookmark {
+				c.pendingBookmarks = append(c.pendingBookmarks, string(p.items[i].text))
+			}
 		}
 		if p.props.PageBreakBefore {
 			c.pendingBreak = true
@@ -1421,10 +1441,34 @@ func (c *conv) bookmark(id string) {
 	c.bookmarked[id] = true
 	name := c.bookmarkName(id)
 	if c.para != nil {
-		c.para.items = append(c.para.items, item{kind: itemBookmark, text: []byte(name)})
+		c.para.bookmark(name)
 	} else {
 		c.pendingBookmarks = append(c.pendingBookmarks, name)
 	}
+}
+
+func (it *item) isBookmark() bool { return it.kind == itemBookmark || it.kind == itemBookmarkEnd }
+
+// bookmark begins a bookmark here, which is empty unless endBookmark follows.
+func (p *paraBuilder) bookmark(name string) {
+	if p.bookmarks == nil {
+		p.bookmarks = map[string]bool{}
+	}
+	p.bookmarks[name] = true
+	p.items = append(p.items, item{kind: itemBookmark, text: []byte(name)})
+}
+
+// endBookmark puts the end of the bookmark for an id after the text of its
+// element. A bookmark that began in another paragraph stays empty.
+func (c *conv) endBookmark(id string, bc *bctx) {
+	if id == "" || !c.bookmarked[id] || c.para == nil {
+		return
+	}
+	name := c.bookmarkName(id)
+	if c.para.bookmarks[name] {
+		c.para.items = append(c.para.items, item{kind: itemBookmarkEnd, text: []byte(name), link: bc.link})
+	}
+	delete(c.para.bookmarks, name)
 }
 
 // maybeBookmark bookmarks the element's id if something links to it, or

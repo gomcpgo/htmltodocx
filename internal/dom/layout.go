@@ -439,7 +439,7 @@ func (c *conv) boxSpaceBefore(bc *bctx) {
 	p.spaceAfterBox = false
 	for i := len(p.items) - 1; i >= 0; i-- {
 		it := &p.items[i]
-		if it.kind == itemBookmark {
+		if it.isBookmark() {
 			continue
 		}
 		if it.kind != itemText || len(it.text) == 0 {

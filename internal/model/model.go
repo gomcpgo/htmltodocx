@@ -408,6 +408,14 @@ type ImageData struct {
 // Bookmark is a named location that internal links can point at.
 type Bookmark struct {
 	Name string
+	// Open says that a BookmarkEnd of the same name follows in the paragraph.
+	// Otherwise the bookmark is empty.
+	Open bool
+}
+
+// BookmarkEnd is the place after the text of a bookmark.
+type BookmarkEnd struct {
+	Name string
 }
 
 func (*Text) inline()        {}
@@ -415,6 +423,7 @@ func (*LineBreak) inline()   {}
 func (*Link) inline()        {}
 func (*Image) inline()       {}
 func (*Bookmark) inline()    {}
+func (*BookmarkEnd) inline() {}
 func (*FootnoteRef) inline() {}
 
 // FootnoteRef is the reference mark of a footnote, numbered by the reader.
