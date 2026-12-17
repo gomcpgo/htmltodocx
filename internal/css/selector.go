@@ -1,6 +1,7 @@
 package css
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -50,12 +51,14 @@ const (
 	psLink
 	psEmpty
 	psNot
+	psWhere
 )
 
 type pseudo struct {
 	kind int
-	a, b int       // nth-child(an+b)
-	not  *compound // :not(...)
+	a, b int        // nth-child(an+b)
+	not  *compound  // :not(...)
+	any  []compound // :where(...)
 }
 
 // matchBudget bounds the work of matching one selector against one element,
@@ -121,9 +124,11 @@ func (c *compound) specificity() uint32 {
 	}
 	s += uint32(len(c.classes)+len(c.attrs)) << 8
 	for _, p := range c.pseudos {
-		if p.kind == psNot {
+		switch p.kind {
+		case psNot:
 			s += p.not.specificity()
-		} else {
+		case psWhere: // counts for nothing
+		default:
 			s += 1 << 8
 		}
 	}
@@ -330,6 +335,20 @@ func (p *selParser) pseudo() (pseudo, bool) {
 			return ps, false
 		}
 		ps.not = &c
+	case "where":
+		ps.kind = psWhere
+		for _, part := range SplitComma(arg) {
+			part = strings.TrimSpace(part)
+			inner := &selParser{s: part}
+			c, ok := inner.compound()
+			if !ok || inner.i != len(part) || c.pseudoEl != 0 {
+				return ps, false
+			}
+			ps.any = append(ps.any, c)
+		}
+		if len(ps.any) == 0 || len(ps.any) > maxCompounds {
+			return ps, false
+		}
 	default:
 		// State pseudo-classes (:hover, :focus, ...) never apply to a
 		// document, and pseudo-elements create no element to style.
@@ -553,6 +572,8 @@ func (s *Stylesheet) matchPseudo(p *pseudo, n *html.Node) bool {
 		return d%p.a == 0 && d/p.a >= 0
 	case psNot:
 		return !s.matchCompound(p.not, n)
+	case psWhere:
+		return slices.ContainsFunc(p.any, func(c compound) bool { return s.matchCompound(&c, n) })
 	}
 	return false
 }

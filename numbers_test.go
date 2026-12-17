@@ -249,6 +249,7 @@ func TestNumbersFromCounters(t *testing.T) {
 
 		// Ordinary lists.
 		{"an ordinary list that carries on", `<ol><li>1.|</li><li>2.|<ol type="a"><li>a.|</li></ol></li></ol><p>|</p><ol data-continue><li>3.|</li></ol><ol><li>1.|</li></ol>`},
+		{"a kind of number in :where()", `<style>ol ol:where(:not([type])){list-style-type:lower-alpha} ol.r{list-style-type:upper-roman}</style><ol><li>1.|<ol><li>a.|</li></ol></li><li>2.|<ol type="A"><li>A.|</li></ol><ol class="r"><li>I.|</li></ol></li></ol>`},
 		{"an item without a number", `<style>li.x{list-style:none;counter-increment:list-item 0}</style><ol><li>1.|</li><li class="x"><ol type="a"><li>a.|</li></ol></li><li>2.|</li><li class="x">|</li><li>3.|</li></ol>`},
 		{"an item without a marker that counts", `<ol><li>1.|</li><li style="list-style:none">|</li><li>3.|</li></ol>`},
 		{"@counter-style", `<style>@counter-style paren{system:extends lower-alpha;prefix:"(";suffix:") "} @counter-style roman{system:extends paren} ol{list-style:paren} ol ol{list-style-type:upper-roman}</style><ol><li>(a)|<ol><li>I.|</li></ol></li><li>(b)|</li></ol>`},

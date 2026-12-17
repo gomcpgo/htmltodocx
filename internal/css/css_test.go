@@ -163,6 +163,7 @@ func TestSelectors(t *testing.T) {
 		{"li:nth-child(2n+1)", "l1", true}, {"li:nth-child(n+3)", "l2", false}, {"li:nth-child(n+3)", "l4", true},
 		{"li:nth-child(-n+2)", "l2", true}, {"li:nth-child(-n+2)", "l3", false}, {"li:nth-child( 2n + 1 )", "l3", true},
 		{"li:not(.x)", "l1", true}, {"li:not(.x)", "l2", false}, {"li:not(:first-child)", "l1", false},
+		{"li:where(.x, .y)", "l2", true}, {"li:where(.x)", "l1", false}, {"li:where(:not(.x))", "l1", true}, {"li:where()", "l1", false},
 		{"p:first-of-type", "p1", true}, {"p:last-of-type", "p2", true}, {"span:only-child", "s1", false},
 		{"a:link", "a1", true}, {"a:link", "a2", false}, {"p:empty", "e1", true}, {"p:empty", "p1", false},
 		{"html:root", "d1", false}, {":root body div", "d1", true},
@@ -187,12 +188,12 @@ func TestSelectors(t *testing.T) {
 func TestCascadeOrder(t *testing.T) {
 	root, _ := html.Parse(strings.NewReader(selectorDoc))
 	s := NewStylesheet()
-	s.Add(`#p1 { v: id }  p { v: type1 }  .x { v: class }  p { v: type2 }  div p.x { v: compound }  * { v: any }`)
+	s.Add(`#p1 { v: id }  p { v: type1 }  .x { v: class }  p:where(.x) { v: where }  p { v: type2 }  div p.x { v: compound }  * { v: any }`)
 	var got []string
 	for _, m := range s.Match(find(root, "p1"), nil) {
 		got = append(got, m.Decls[0].Value)
 	}
-	want := "any type1 type2 class compound id"
+	want := "any type1 where type2 class compound id"
 	if strings.Join(got, " ") != want {
 		t.Errorf("got %v, want %s", got, want)
 	}
