@@ -1498,10 +1498,9 @@ func TestBodyStylesBecomeDefaults(t *testing.T) {
 // A browser multiplies the font size by line-height, and Word multiplies the
 // font's own line height (1.2207 times the size for Calibri), so the value is
 // divided by it.
-// Vertical margins collapse in CSS and add up in Word, so the distance a
-// browser leaves is split into the space after one paragraph and before the
-// next (docs/margins.md). The Normal style leaves 8pt (160) after, and
-// Heading 2 leaves 14pt (280) before.
+// Between two paragraphs Word leaves the larger of the space after the first
+// and the space before the second, as CSS does (docs/margins.md). The Normal
+// style leaves 8pt (160) after, and Heading 2 leaves 14pt (280) before.
 func TestMargins(t *testing.T) {
 	tests := []struct {
 		name, html    string
@@ -1513,15 +1512,26 @@ func TestMargins(t *testing.T) {
 			wantNot: []string{`<w:spacing`},
 		},
 		{
-			name: "margin-top adds what the space after leaves out",
+			name: "margin-top after a paragraph without CSS",
 			html: `<p>a</p><p style="margin-top: 24pt">b</p>`,
-			want: []string{`<w:p><w:r><w:t>a<`, `<w:spacing w:before="320"/></w:pPr><w:r><w:t>b<`},
+			want: []string{`<w:p><w:r><w:t>a<`, `<w:spacing w:before="480"/></w:pPr><w:r><w:t>b<`},
 		},
 		{
-			name:    "the larger margin wins",
-			html:    `<p style="margin-bottom: 24pt">a</p><p style="margin-top: 12pt">b</p>`,
-			want:    []string{`<w:spacing w:after="480"/></w:pPr><w:r><w:t>a<`, `<w:p><w:r><w:t>b<`},
-			wantNot: []string{`w:before`},
+			name: "each margin is written as it is, the larger one first",
+			html: `<p style="margin-bottom: 24pt">a</p><p style="margin-top: 12pt">b</p>`,
+			want: []string{`<w:spacing w:after="480"/></w:pPr><w:r><w:t>a<`, `<w:spacing w:before="240"/></w:pPr><w:r><w:t>b<`},
+		},
+		{
+			name: "each margin is written as it is, the larger one second",
+			html: `<p style="margin-bottom: 20pt">a</p><p style="margin-top: 30pt">b</p>`,
+			want: []string{`<w:spacing w:after="400"/></w:pPr><w:r><w:t>a<`, `<w:spacing w:before="600"/></w:pPr><w:r><w:t>b<`},
+		},
+		{
+			// A spacer between two shaded blocks keeps their spaces apart, and
+			// then they add up to the larger margin.
+			name: "shaded blocks with a spacer between them",
+			html: `<p style="background: #eee; margin-bottom: 20pt">a</p><p style="background: #ddd; margin-top: 30pt">b</p>`,
+			want: []string{`w:after="400"/></w:pPr><w:r><w:t>a<`, `w:lineRule="exact"`, `<w:spacing w:before="200"/></w:pPr><w:r><w:t>b<`},
 		},
 		{
 			name: "an explicit zero",
@@ -1534,9 +1544,10 @@ func TestMargins(t *testing.T) {
 			want: []string{`<w:spacing w:after="0"/></w:pPr><w:r><w:t>a<`, `<w:spacing w:after="0"/></w:pPr><w:r><w:t>b<`},
 		},
 		{
-			name: "a margin before a heading combines with its style",
-			html: `<p style="margin-bottom: 12pt">a</p><h2>b</h2>`,
-			want: []string{`<w:spacing w:after="240"/></w:pPr><w:r><w:t>a<`, `<w:pStyle w:val="Heading2"/><w:spacing w:before="40"/>`},
+			name:    "a margin before a heading leaves the heading its style",
+			html:    `<p style="margin-bottom: 12pt">a</p><h2>b</h2>`,
+			want:    []string{`<w:spacing w:after="240"/></w:pPr><w:r><w:t>a<`, `<w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>b<`},
+			wantNot: []string{`w:before`},
 		},
 		{
 			name: "a heading at the top without its space before",
@@ -1565,9 +1576,14 @@ func TestMargins(t *testing.T) {
 			wantNot: []string{`w:before`},
 		},
 		{
+			name: "a negative margin before a larger one",
+			html: `<p style="margin-bottom: -10pt">a</p><p style="margin-top: 30pt">b</p>`,
+			want: []string{`<w:spacing w:after="0"/></w:pPr><w:r><w:t>a<`, `<w:spacing w:before="400"/></w:pPr><w:r><w:t>b<`},
+		},
+		{
 			name: "the margins of an empty element",
 			html: `<p>a</p><div style="margin: 40pt 0"></div><p>b</p>`,
-			want: []string{`<w:spacing w:after="800"/></w:pPr><w:r><w:t>a<`, `<w:p><w:r><w:t>b<`},
+			want: []string{`<w:spacing w:after="800"/></w:pPr><w:r><w:t>a<`, `<w:spacing w:before="800"/></w:pPr><w:r><w:t>b<`},
 		},
 		{
 			// List paragraphs have contextual spacing, which would hide it.
@@ -1582,7 +1598,7 @@ func TestMargins(t *testing.T) {
 		{
 			name: "a list's margin goes on its first item",
 			html: `<p>a</p><ul style="margin-top: 20pt"><li>x</li></ul>`,
-			want: []string{`<w:spacing w:before="240" w:after="160"/><w:contextualSpacing w:val="0"/></w:pPr><w:r><w:t>x<`},
+			want: []string{`<w:spacing w:before="400" w:after="160"/><w:contextualSpacing w:val="0"/></w:pPr><w:r><w:t>x<`},
 		},
 		{
 			// Word has no spacing on a table, and the margin replaces the
@@ -1617,7 +1633,7 @@ func TestMargins(t *testing.T) {
 		{
 			name: "margins inside a box stay inside it",
 			html: `<p>a</p><div style="margin-top: 20pt; border: 1px solid #000; padding: 4pt"><p style="margin-top: 50pt">box</p></div>`,
-			want: []string{`<w:spacing w:before="240"/>`},
+			want: []string{`<w:spacing w:before="400"/>`},
 		},
 	}
 	for _, tt := range tests {

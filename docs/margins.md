@@ -4,12 +4,14 @@ How CSS margins on blocks become Word paragraph spacing and indents (issue #11).
 
 ## The problem
 
-CSS and Word combine the space between two blocks in different ways.
+CSS and Word combine the space between two blocks in nearly the same way, but a margin of CSS can come from more places.
 
 - **CSS collapses vertical margins.** Between two blocks the larger margin wins: a paragraph with `margin-bottom: 12pt` followed by one with `margin-top: 24pt` are 24pt apart, not 36pt. With negative margins, the distance is the largest positive margin plus the most negative one. A container without a border, padding or background does not hold its margins apart from its children's: its top margin combines with that of its first child, and its bottom margin with that of its last child.
-- **Word adds spacing.** The space after one paragraph is added to the space before the next. The only exception is contextual spacing, which drops the space between paragraphs of the same style. Word's HTML automatic spacing (`w:beforeAutospacing`) does collapse, but always to a fixed size, so it cannot carry the sizes CSS gives.
+- **Word leaves the larger of the two spaces.** A paragraph with 20pt after it and one with 30pt before it are 30pt apart. This was measured in Word 16, in documents of compatibility modes 11, 12, 14 and 15. LibreOffice does the same with our files. Contextual spacing takes away a paragraph's own space towards a neighbour of the same style.
 
-Writing each margin as it is would therefore double many gaps, and Word has no setting that makes it collapse them. The converter works out the distance a browser would leave and writes spacing that adds up to it.
+So the margins of two paragraphs can be written as they are. What remains for the converter is to find the margins that meet there, to take care of negative ones, which Word does not have, and of tables, which have no spacing in Word.
+
+An earlier version of this document said that Word adds the two up, and the second paragraph got only what the first one left out. Gaps came out too small in Word where the second margin was the larger one (issue #36).
 
 ## Decision 1: only margins from the author's CSS are followed
 
@@ -27,30 +29,28 @@ Alternatives that were not taken:
 
 Known consequence: a page that removes margins and spaces its text by some means the converter does not translate comes out tighter than in the browser. That is a gap in the other feature, and is fixed there.
 
-## Decision 2: each paragraph keeps its own space after, and the next gets only what is missing
+## Decision 2: each paragraph gets its own margins
 
 Where at least one of two neighbouring blocks has a margin from CSS on the side they share:
 
 1. The bottom of the first block combines the CSS `margin-bottom` of every element that ends with it: its own element and the containers around it. Unless its own element sets one, the space after its Word style joins them, standing in for the browser's default margin of that element. The top of the second block is found the same way from `margin-top` and the space before its style. So `.card { margin-bottom: 0 }` around an unstyled paragraph keeps the paragraph's 8pt, as a browser keeps its 1em, while `p { margin-bottom: 0 }` removes it.
-2. The distance is combined from the two as CSS does: the larger one, or with negative margins the largest positive plus the most negative, and never less than zero.
-3. The first paragraph keeps its bottom as its space after (Word cannot write a negative one, so below zero it is 0). The second gets the rest as its space before: the distance minus the first one's space after, and at least zero.
+2. The first paragraph gets its bottom as its space after, and the second its top as its space before. Word then leaves the larger one.
+3. Word cannot write a negative space, so it is 0. Where a negative margin makes the distance smaller than one of the two (the largest positive margin plus the most negative one, and never less than zero), that one is made as small as the distance.
 
-Where neither block has a CSS margin on that side, nothing changes and Word adds the spacing of the two styles as before. Combining the style values themselves would change every document without CSS: a paragraph followed by a heading would go from 8pt plus 14pt to 14pt.
+Where neither block has a CSS margin on that side, the spacing of their styles stays as it is, and Word leaves the larger one.
 
 Examples, with the Normal style's 8pt after and Heading 2's 14pt before:
 
-| First block | Second block | Browser | Written: after + before |
+| First block | Second block | Distance | Written: after, before |
 |---|---|---|---|
-| `p` | `p` | (no CSS) | 8 + 0, as now |
-| `p` | `p` with `margin-top: 24pt` | 24pt | 8 + 16 |
-| `p` with `margin-bottom: 24pt` | `p` with `margin-top: 12pt` | 24pt | 24 + 0 |
-| `p` with `margin-bottom: 0` | `p` | 0 | 0 + 0 |
-| `p` with `margin-bottom: 12pt` | `h2` | 14pt | 12 + 2 |
+| `p` | `p` | (no CSS) 8pt | nothing, the styles' 8 and 0 |
+| `p` | `p` with `margin-top: 24pt` | 24pt | 8, 24 |
+| `p` with `margin-bottom: 24pt` | `p` with `margin-top: 12pt` | 24pt | 24, 12 |
+| `p` with `margin-bottom: 0` | `p` | 0 | 0, 0 |
+| `p` with `margin-bottom: 12pt` | `h2` | 14pt | 12, 14 |
+| `p` with `margin-bottom: 30pt` | `p` with `margin-top: -10pt` | 20pt | 20, 0 |
 
-Why this way round, and not the whole distance on one side:
-
-- Each paragraph's space after is its own margin, so a value equal to the style's is not written at all, and files stay small.
-- Moving a paragraph in Word changes the spacing less than if every gap sat entirely on one side.
+A value that is equal to the style's is not written, so files stay small. Moving a paragraph in Word takes its own spacing along, as moving the element in the HTML would.
 
 The spacing of the Word styles is needed on both sides of the converter, so it lives in `internal/model`, as the font sizes and names do. With a reference document, whose styles may space paragraphs differently, the converter still counts with the built-in values.
 
@@ -62,7 +62,7 @@ Further rules that follow from the same principle:
 - **Boxes and table cells.** A block drawn with a border or background, and a table cell, keep the margins of what is inside them apart from those outside.
 - **Tables.** Word cannot put spacing on a table, so a table's margins go on the paragraphs around it. A CSS margin there replaces the fixed 8pt that a paragraph after a table otherwise gets.
 - **List items.** List paragraphs use contextual spacing, which would hide spacing between items. An item with a CSS margin turns it off for itself.
-- **Shaded blocks.** The spacer paragraph that keeps two shaded blocks apart takes the real distance instead of the usual paragraph spacing.
+- **Shaded blocks.** Where a spacer paragraph keeps two shaded blocks apart, the space above it and the space below it add up, since they no longer meet. There the second block gets only what the first one leaves out of the distance.
 
 ## Horizontal margins
 
