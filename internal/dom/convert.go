@@ -824,6 +824,7 @@ func (c *conv) blockBody(n *html.Node, bc bctx, st style, bx box, o blockOpts) {
 		c.children(n, bc)
 	}
 	c.generated(n, &bc, css.After)
+	c.endBookmark(attr(n, "id"), &bc)
 	c.flushPara()
 	if numbered && c.pendingNum == pn {
 		c.forcePendingNum(&bc)

@@ -6,13 +6,13 @@
 <w:pStyle w:val="Heading1"/>
 </w:pPr>
 <w:bookmarkStart w:id="1" w:name="top"/>
-<w:bookmarkEnd w:id="1"/>
 <w:r>
 <w:rPr>
 <w:color w:val="1A4F8B"/>
 </w:rPr>
 <w:t>Quarterly Report</w:t>
 </w:r>
+<w:bookmarkEnd w:id="1"/>
 </w:p>
 <w:p>
 <w:r>
@@ -174,10 +174,10 @@
 <w:pStyle w:val="Heading2"/>
 </w:pPr>
 <w:bookmarkStart w:id="2" w:name="sec_2_1"/>
-<w:bookmarkEnd w:id="2"/>
 <w:r>
 <w:t>Lists &amp; things</w:t>
 </w:r>
+<w:bookmarkEnd w:id="2"/>
 </w:p>
 <w:p>
 <w:pPr>
