@@ -514,14 +514,22 @@ func TestStructure(t *testing.T) {
 		{
 			name: "height on a row",
 			html: `<table><tr style="height: 30pt"><td>a</td></tr><tr height="40"><td>b</td></tr></table>`,
-			want: []string{`<w:trPr><w:trHeight w:val="600" w:hRule="atLeast"/></w:trPr><w:tc>`,
-				`<w:trPr><w:trHeight w:val="600" w:hRule="atLeast"/></w:trPr><w:tc>`},
+			// Less the 2pt above and below of the table style's cell margins.
+			want: []string{`<w:trPr><w:trHeight w:val="520" w:hRule="atLeast"/></w:trPr><w:tc>`,
+				`<w:trPr><w:trHeight w:val="520" w:hRule="atLeast"/></w:trPr><w:tc>`},
+		},
+		{
+			// Word's height leaves out what CSS includes: the padding, and half
+			// of the borders above and below.
+			name: "height on a row with padding and borders",
+			html: `<table style="border-collapse: collapse"><tr style="height: 40pt"><td style="padding: 10pt 4pt 6pt; border: 2pt solid #000">a</td><td style="padding: 0">b</td></tr></table>`,
+			want: []string{`<w:trHeight w:val="440" w:hRule="atLeast"/>`},
 		},
 		{
 			name: "the largest height on the cells of a row, and the row's own",
 			html: `<table><tr><td style="height: 20pt">a</td><td height="40">b</td></tr>` +
 				`<tr style="height: 10pt"><td style="height: 2em">c</td></tr></table>`,
-			want: []string{`<w:trHeight w:val="600" w:hRule="atLeast"/>`, `<w:trHeight w:val="440" w:hRule="atLeast"/>`},
+			want: []string{`<w:trHeight w:val="520" w:hRule="atLeast"/>`, `<w:trHeight w:val="360" w:hRule="atLeast"/>`},
 		},
 		{
 			name:    "a cell spanning rows does not set their height",
@@ -536,7 +544,7 @@ func TestStructure(t *testing.T) {
 		{
 			name: "a header row with a height and kept whole",
 			html: `<table><thead><tr style="height: 30pt; break-inside: avoid"><th>h</th></tr></thead><tr><td>d</td></tr></table>`,
-			want: []string{`<w:trPr><w:cantSplit/><w:trHeight w:val="600" w:hRule="atLeast"/><w:tblHeader/></w:trPr>`},
+			want: []string{`<w:trPr><w:cantSplit/><w:trHeight w:val="520" w:hRule="atLeast"/><w:tblHeader/></w:trPr>`},
 		},
 		{
 			name:    "cells without borders by a rule on td give a plain table",

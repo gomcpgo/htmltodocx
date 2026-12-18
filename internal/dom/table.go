@@ -16,6 +16,7 @@ const (
 	maxTableCols = 63 // Word's limit
 	minColWidth  = 240
 	cellPadding  = 216 // left plus right cell margin of the table styles
+	cellPadV     = 80  // top plus bottom cell margin of the table styles
 	// tightPadding is the left plus right cell margin of a table whose
 	// words would not fit with the usual one.
 	tightPadding = 114
@@ -207,13 +208,15 @@ func (c *conv) table(n *html.Node, bc bctx, st style, bx box) {
 	if tableMar != model.NoMargins {
 		t.CellMargins = &tableMar
 	}
-	// sideMargin is the left or right margin a cell ends up with.
+	// sideMargin is the margin a cell ends up with on one side.
 	sideMargin := func(m [4]int, side int) int {
 		switch {
 		case m[side] >= 0:
 			return m[side]
 		case tableMar[side] >= 0:
 			return tableMar[side]
+		case side == model.Top || side == model.Bottom:
+			return cellPadV / 2
 		}
 		return cellPadding / 2
 	}
@@ -264,6 +267,10 @@ func (c *conv) table(n *html.Node, bc bctx, st style, bx box) {
 				row.Height = max(row.Height, c.heightTwips(&cell.bx, cell.st.emPt))
 			}
 		}
+		// A CSS height includes the cells' top and bottom margins and half
+		// of their borders there, and Word's height leaves them out
+		// (measured in Word 16).
+		inside := 0
 		for _, cell := range r.cells {
 			src := cell
 			if cell.origin != nil {
@@ -296,6 +303,17 @@ func (c *conv) table(n *html.Node, bc bctx, st style, bx box) {
 			}
 			pad := sideMargin(own, model.Left) + sideMargin(own, model.Right)
 			if cell.n != nil && cell.origin == nil {
+				in := sideMargin(own, model.Top) + sideMargin(own, model.Bottom)
+				if mc.Borders != nil {
+					for _, side := range []int{model.Top, model.Bottom} {
+						if b := mc.Borders[side]; b.Style != "" && b.Style != model.BorderNil {
+							in += b.Size * 20 / 16 // half the width, from eighths of a point
+						}
+					}
+				}
+				inside = max(inside, in)
+			}
+			if cell.n != nil && cell.origin == nil {
 				cbc := bctx{
 					st:        cell.st,
 					align:     cell.st.align,
@@ -311,6 +329,9 @@ func (c *conv) table(n *html.Node, bc bctx, st style, bx box) {
 				mc.Blocks = c.cellBlocks(cell.n, cbc)
 			}
 			row.Cells = append(row.Cells, mc)
+		}
+		if row.Height > 0 {
+			row.Height = max(row.Height-inside, 1)
 		}
 		t.Rows = append(t.Rows, row)
 	}
