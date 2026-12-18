@@ -1207,8 +1207,8 @@ func TestBoxes(t *testing.T) {
 	}
 }
 
-// ::before and ::after content is text the reader sees: labels, bullets,
-// checkboxes and numbering built from CSS counters.
+// ::before and ::after content is text the reader sees: labels, bullets and
+// checkboxes. Numbers made with counters are in numbers_test.go.
 func TestGeneratedContent(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -1233,24 +1233,6 @@ func TestGeneratedContent(t *testing.T) {
 			name:  "checkbox bullets on a list without markers",
 			html:  `<style>ul.c{list-style:none} ul.c li::before{content:"\2610\00a0"}</style><ul class="c"><li>Buy</li><li>Sell</li></ul>`,
 			paras: []string{"☐ Buy", "☐ Sell"},
-		},
-		{
-			name: "nested numbering with counters()",
-			html: `<style>ol.cl, ol.cl ol{list-style:none;counter-reset:item} ol.cl li::before{counter-increment:item;content:counters(item,".") " "}</style>` +
-				`<ol class="cl"><li>A<ol><li>A1</li><li>A2</li></ol></li><li>B</li></ol>`,
-			paras: []string{"1 A", "1.1 A1", "1.2 A2", "2 B"},
-		},
-		{
-			// A counter used without a reset is created on the first element
-			// and its scope takes in the following siblings.
-			name:  "section numbers in roman numerals",
-			html:  `<style>h2{counter-increment:sec} h2::before{content:counter(sec, upper-roman) ". "}</style><h2>Intro</h2><p>x</p><h2 style="display:none">Hidden</h2><h2>Scope</h2>`,
-			paras: []string{"I. Intro", "x", "II. Scope"},
-		},
-		{
-			name:  "a reset on a sibling starts a new count",
-			html:  `<style>ol{counter-reset:n;list-style:none} li::before{counter-increment:n;content:counter(n) ") "}</style><ol><li>a</li><li>b</li></ol><ol><li>c</li></ol>`,
-			paras: []string{"1) a", "2) b", "1) c"},
 		},
 		{
 			name:  "attribute values",
@@ -2211,6 +2193,12 @@ td, th { padding: 6px 12px }</style>
 		input{name: "pagination", html: `<h2 style="break-after: avoid; letter-spacing: 1px; color: #336699">Title</h2>` +
 			`<p style="break-inside: avoid; break-before: avoid"><b style="letter-spacing: -0.5pt; font-size: 14pt">a</b></p>` +
 			`<table><thead><tr style="height: 30pt; break-inside: avoid"><th>h</th></tr></thead><tr><td height="40">d</td></tr></table>`},
+		input{name: "numbers", opts: &Options{TOC: true}, html: clauseCSS + headingCSS + `<nav role="doc-toc"></nav><h1>a</h1><h2>b</h2><p class="n">c</p><h1 class="plain">d</h1>` +
+			`<ol class="c" start="3"><li>e<ol><li><p>f</p><p style="margin-left: 9pt">g</p></li></ol></li></ol><ol class="c" data-continue><li data-no-number><ol><li>h</li></ol></li></ol>` +
+			`<style>h3{counter-increment:k;text-indent:72pt} h3::before{position:absolute;left:36pt;content:"Article " counter(n1,upper-roman) "." counter(k);color:#ff0000;background:#eeeeee}</style><h3>i</h3><h3 style="margin-left:0">j</h3>` +
+			`<style>@counter-style p{system:extends lower-alpha;prefix:"(";suffix:")"}</style><ol style="list-style:p;padding-left:20pt"><li>k</li></ol>`},
+		input{name: "text", html: `<p><b><s style="text-decoration: line-through underline double #ff0000; color: #00ff00; letter-spacing: 1pt">a</s></b></p>` +
+			`<p style="font-size: 24pt; text-align: center"><br></p><p>a <span id="b">b <a href="#b">c</a></span></p>`},
 		input{name: "borders", html: `<table><tr><td style="border: none">a</td><td style="border-bottom: 0">b</td></tr></table>`},
 		input{name: "margins", html: `<p style="margin-bottom: 24pt">a</p><h2 style="margin-top: 0">b</h2>` +
 			`<ul><li>c</li><li style="margin-top: 6pt">d</li></ul><table style="margin-top: 12pt"><tr><td>e</td></tr></table><p>f</p>`},

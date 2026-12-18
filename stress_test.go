@@ -98,6 +98,12 @@ func TestPathologicalInputs(t *testing.T) {
 		// by many elements: the generated text is bounded.
 		"counters": "<style>div{counter-reset:c} div::before{counter-increment:c} p::before{content:counters(c, '.') ' '}</style>" +
 			strings.Repeat("<div>", 500) + strings.Repeat("<p>x</p>", 20000),
+		// Numbers for many lists, and for many items that each start a counter
+		// of their own inside the one before.
+		"numbers": `<style>ol{list-style:none;counter-reset:a} li{counter-increment:a} li::before{content:counter(a) "."}</style>` +
+			strings.Repeat("<ol><li>x<ol><li>y</ol></ol>", 20000),
+		"deepnumbers": `<style>ol{list-style:none;counter-reset:a} li{counter-increment:a} li::before{content:counters(a,".") " "}</style>` +
+			strings.Repeat(strings.Repeat("<ol><li>x", 200)+strings.Repeat("</ol>", 200), 50),
 		// Generated content on every element, and counter operations on
 		// elements in a deep tree.
 		"pseudos": "<style>*::before{content:'[' counter(n) ']';counter-increment:n} *::after{content:attr(class)} b{counter-reset:n m k}</style>" +

@@ -25,7 +25,9 @@ type pkgState struct {
 	media     []*media
 	mediaByID map[*model.ImageData]*media
 	bookmarks int
-	drawings  int
+	// openBookmarks holds the ids of bookmarks whose end is still to come.
+	openBookmarks map[string]int
+	drawings      int
 
 	tocEntries map[*model.Paragraph]*tocEntry // headings listed in a table of contents
 	tocOrder   []*tocEntry
@@ -38,10 +40,11 @@ type pkgState struct {
 	// size: header and footer references.
 	sectExtra string
 	titlePg   bool
+	reference bool // the styles are those of a reference document
 }
 
 func newPkgState() *pkgState {
-	return &pkgState{mediaByID: map[*model.ImageData]*media{}}
+	return &pkgState{mediaByID: map[*model.ImageData]*media{}, openBookmarks: map[string]int{}}
 }
 
 // docWriter builds one part, such as word/document.xml, and collects the
@@ -182,12 +185,18 @@ func (d *docWriter) paragraph(p *model.Paragraph, afterTable bool) {
 	if pp.PageBreakBefore {
 		b.s(`<w:pageBreakBefore/>`)
 	}
-	if pp.Num != nil {
-		b.s(`<w:numPr><w:ilvl w:val="`)
-		b.i(pp.Num.Level)
-		b.s(`"/><w:numId w:val="`)
-		b.i(pp.Num.ID + d.numOffset)
-		b.s(`"/></w:numPr>`)
+	indented := false
+	if num := pp.Num; num != nil {
+		indented = num.Indented
+		switch {
+		case num.ID == 0:
+			// The style of a reference document has numbers of its own.
+			if !d.reference {
+				b.numPr(0, 0)
+			}
+		case !num.Style || d.reference:
+			b.numPr(num.ID+d.numOffset, num.Level)
+		}
 	}
 	b.borders("pBdr", pp.Borders)
 	if pp.Shade != "" {
@@ -224,9 +233,9 @@ func (d *docWriter) paragraph(p *model.Paragraph, afterTable bool) {
 		}
 		b.s(`/>`)
 	}
-	if pp.IndentLeft > 0 || pp.IndentRight > 0 || pp.FirstLine != 0 {
+	if pp.IndentLeft > 0 || pp.IndentRight > 0 || pp.FirstLine != 0 || indented {
 		b.s(`<w:ind`)
-		if pp.IndentLeft > 0 {
+		if pp.IndentLeft > 0 || indented {
 			b.s(` w:left="`)
 			b.i(pp.IndentLeft)
 			b.s(`"`)
@@ -236,7 +245,7 @@ func (d *docWriter) paragraph(p *model.Paragraph, afterTable bool) {
 			b.i(pp.IndentRight)
 			b.s(`"`)
 		}
-		if pp.FirstLine > 0 {
+		if pp.FirstLine > 0 || indented && pp.FirstLine == 0 {
 			b.s(` w:firstLine="`)
 			b.i(pp.FirstLine)
 			b.s(`"`)
@@ -262,6 +271,9 @@ func (d *docWriter) paragraph(p *model.Paragraph, afterTable bool) {
 			}
 		}
 		b.s(`<w:jc w:val="`, al, `"/>`)
+	}
+	if pp.MarkFont != "" || pp.MarkHalfPt > 0 {
+		d.runProps(&model.RunProps{Font: pp.MarkFont, SizeHalfPt: pp.MarkHalfPt}, false)
 	}
 	if b.Len() == empty {
 		b.Truncate(mark)
@@ -313,8 +325,17 @@ func (d *docWriter) inlines(ins []model.Inline, inLink bool) {
 			b.i(d.bookmarks)
 			b.s(`" w:name="`)
 			b.esc(v.Name)
-			b.s(`"/><w:bookmarkEnd w:id="`)
+			b.s(`"/>`)
+			if v.Open {
+				d.openBookmarks[v.Name] = d.bookmarks
+				continue
+			}
+			b.s(`<w:bookmarkEnd w:id="`)
 			b.i(d.bookmarks)
+			b.s(`"/>`)
+		case *model.BookmarkEnd:
+			b.s(`<w:bookmarkEnd w:id="`)
+			b.i(d.openBookmarks[v.Name])
 			b.s(`"/>`)
 		case *model.Image:
 			d.image(v)
@@ -370,6 +391,14 @@ func validLang(s string) bool {
 	return true
 }
 
+func (b *buf) numPr(id, level int) {
+	b.s(`<w:numPr><w:ilvl w:val="`)
+	b.i(level)
+	b.s(`"/><w:numId w:val="`)
+	b.i(id)
+	b.s(`"/></w:numPr>`)
+}
+
 // runProps writes w:rPr. The children are in the order the schema lists them.
 func (d *docWriter) runProps(rp *model.RunProps, inLink bool) {
 	b := &d.b
@@ -407,7 +436,11 @@ func (d *docWriter) runProps(rp *model.RunProps, inLink bool) {
 	b.toggle("iCs", rp.Italic)
 	b.toggle("caps", rp.Caps)
 	b.toggle("smallCaps", rp.SmallCaps)
-	b.toggle("strike", rp.Strike)
+	if rp.DoubleStrike && rp.Strike == model.On {
+		b.toggle("dstrike", rp.Strike)
+	} else {
+		b.toggle("strike", rp.Strike)
+	}
 	if rp.Color != "" {
 		b.s(`<w:color w:val="`, rp.Color, `"/>`)
 	}
@@ -425,7 +458,15 @@ func (d *docWriter) runProps(rp *model.RunProps, inLink bool) {
 	}
 	switch rp.Underline {
 	case model.On:
-		b.s(`<w:u w:val="single"/>`)
+		style := rp.UnderlineStyle
+		if style == "" {
+			style = "single"
+		}
+		b.s(`<w:u w:val="`, style, `"`)
+		if rp.UnderlineColor != "" {
+			b.s(` w:color="`, rp.UnderlineColor, `"`)
+		}
+		b.s(`/>`)
 	case model.Off:
 		b.s(`<w:u w:val="none"/>`)
 	}

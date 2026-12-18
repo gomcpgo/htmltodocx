@@ -34,6 +34,8 @@ type style struct {
 	colorA float64
 
 	bold, italic, underline, strike model.Tri
+	underlineStyle, underlineColor  string // see model.RunProps
+	doubleStrike                    bool
 	smallCaps, caps                 model.Tri
 	lower                           bool // text-transform: lowercase
 	color                           string
@@ -50,6 +52,7 @@ type style struct {
 	rtl                             bool
 	ws                              uint8
 	listStyle                       model.NumFormat
+	listText                        string // the pattern of a number in a list, see plainScheme, or ""
 	// letterSpacing is extra space after each character, in points.
 	letterSpacing float64
 
@@ -96,6 +99,12 @@ type box struct {
 	valign      string
 	tableAlign  string
 
+	// The lines that the element itself draws through or under its text, and
+	// how they look.
+	underline, strike bool
+	lineStyle         string // text-decoration-style, or "" for solid
+	lineColor         string // text-decoration-color as RRGGBB, or ""
+
 	// break-before, break-after and break-inside: avoid.
 	avoidBefore bool
 	avoidAfter  bool
@@ -129,6 +138,8 @@ type box struct {
 	content          string
 	hasContent       bool
 	absolute         bool // position: absolute or fixed
+	inset            int  // twips from the edge where the text starts (left, inset-inline-start)
+	insetSet         bool
 	counterReset     []css.CounterOp
 	counterIncrement []css.CounterOp
 	counterSet       []css.CounterOp
@@ -222,9 +233,9 @@ func (c *conv) computeStyle(n *html.Node, parent *style) (style, box) {
 	case "i", "em", "cite", "var", "dfn", "address":
 		st.italic = model.On
 	case "u", "ins":
-		st.underline = model.On
+		st.underline, bx.underline = model.On, true
 	case "s", "strike", "del":
-		st.strike = model.On
+		st.strike, bx.strike = model.On, true
 	case "sub":
 		st.vert = model.VertSub
 	case "sup":
@@ -271,12 +282,12 @@ func (c *conv) computeStyle(n *html.Node, parent *style) (style, box) {
 	case "a":
 		if hasAttr(n, "href") {
 			// The Hyperlink character style supplies colour and underline.
-			st.color, st.underline, st.inLink = "", model.Unset, true
+			st.color, st.underline, st.inLink, bx.underline = "", model.Unset, true, true
 		}
 	case "ul", "menu", "dir":
-		st.listStyle = model.NumBullet
+		st.listStyle, st.listText = model.NumBullet, ""
 	case "ol":
-		st.listStyle = model.NumDecimal
+		st.listStyle, st.listText = model.NumDecimal, ""
 	case "table":
 		st.textIndent = 0
 	}
@@ -334,7 +345,7 @@ func (c *conv) computeStyle(n *html.Node, parent *style) (style, box) {
 		case "type":
 			if tag == "ol" || tag == "ul" {
 				if f, ok := listTypeAttr(a.Val); ok {
-					st.listStyle = f
+					st.listStyle, st.listText = f, ""
 				}
 			}
 		case "color", "face", "size":
@@ -431,8 +442,18 @@ func (c *conv) applyAuthorStyles(st *style, bx *box, parent *style, inline []css
 }
 
 // finishColors records the element's background as the backdrop of its
-// content and blends a translucent text colour over it.
+// content, blends a translucent text colour over it, and gives the lines that
+// the element draws under or through its text their look.
 func finishColors(st *style, bx *box) {
+	if bx.underline {
+		st.underlineStyle, st.underlineColor = bx.lineStyle, bx.lineColor
+		if bx.lineStyle != "" || bx.lineColor != "" {
+			st.underline = model.On // also over the plain line of a link
+		}
+	}
+	if bx.strike {
+		st.doubleStrike = bx.lineStyle == "double"
+	}
 	if bx.bgSet && bx.bg != "" {
 		st.backdrop = bx.bg
 	}
@@ -594,8 +615,10 @@ func listStyleValue(v string) (model.NumFormat, bool) {
 		return model.NumCircle, true
 	case "square":
 		return model.NumSquare, true
-	case "decimal", "decimal-leading-zero":
+	case "decimal":
 		return model.NumDecimal, true
+	case "decimal-leading-zero":
+		return model.NumDecimalZero, true
 	case "lower-alpha", "lower-latin":
 		return model.NumLowerLetter, true
 	case "upper-alpha", "upper-latin":
@@ -608,6 +631,32 @@ func listStyleValue(v string) (model.NumFormat, bool) {
 		return model.NumNone, true
 	}
 	return "", false
+}
+
+// listStyle is listStyleValue that also knows @counter-style rules, and the
+// pattern of their numbers.
+func (c *conv) listStyle(v string) (f model.NumFormat, text string, ok bool) {
+	if c.sheet != nil {
+		if s, found := c.sheet.CounterStyle(v); found {
+			f, ok = listStyleValue(s.Extends)
+			if text = s.Prefix + "%" + strings.TrimRight(s.Suffix, " "); ok && f.Ordered() && strings.Count(text, "%") == 1 {
+				return f, text, true
+			}
+			c.warn("list", "@counter-style rules that do not extend a kind of number are not supported")
+			return "", "", false
+		}
+	}
+	f, ok = listStyleValue(v)
+	return f, "", ok
+}
+
+// counterStyle returns the kind of number that an @counter-style rule
+// extends, or the name itself.
+func (c *conv) counterStyle(name string) string {
+	if s, ok := c.sheet.CounterStyle(name); ok {
+		return s.Extends
+	}
+	return name
 }
 
 var fontAttrSizes = [8]float64{0, 7.5, 10, 12, 13.5, 18, 24, 36}
@@ -1015,16 +1064,33 @@ func (c *conv) applyDecl(st *style, bx *box, parent *style, d css.Decl) {
 		case "none":
 			st.caps, st.lower = turnOff(st.caps, false), false
 		}
-	case "text-decoration", "text-decoration-line":
+	case "text-decoration", "text-decoration-line", "text-decoration-style", "text-decoration-color":
+		if d.Prop == "text-decoration" {
+			bx.lineStyle, bx.lineColor = "", ""
+		}
 		for _, t := range css.Fields(lv) {
 			switch t {
 			case "underline":
-				st.underline = model.On
+				st.underline, bx.underline = model.On, true
 			case "line-through":
-				st.strike = model.On
+				st.strike, bx.strike = model.On, true
 			case "none":
-				st.underline = turnOff(st.underline, st.inLink)
-				st.strike = turnOff(st.strike, false)
+				st.underline, bx.underline = turnOff(st.underline, st.inLink), false
+				st.strike, bx.strike = turnOff(st.strike, false), false
+			case "solid":
+				bx.lineStyle = ""
+			case "double", "dotted":
+				bx.lineStyle = t
+			case "dashed":
+				bx.lineStyle = "dash"
+			case "wavy":
+				bx.lineStyle = "wave"
+			case "currentcolor":
+				bx.lineColor = ""
+			default:
+				if col, ok := css.ParseColor(t); ok && col.A > 0 {
+					bx.lineColor = col.Over(backdropColor(st.backdrop)).Hex()
+				}
 			}
 		}
 	case "text-align":
@@ -1077,6 +1143,13 @@ func (c *conv) applyDecl(st *style, bx *box, parent *style, d css.Decl) {
 		bx.content, bx.hasContent = val, true
 	case "position":
 		bx.absolute = lv == "absolute" || lv == "fixed"
+	case "left", "right", "inset-inline-start":
+		if d.Prop == "left" && st.rtl || d.Prop == "right" && !st.rtl {
+			return
+		}
+		if tw, ok := c.lengthTwips(lv, st.emPt); ok {
+			bx.inset, bx.insetSet = max(-maxIndent, min(tw, maxIndent)), true
+		}
 	case "counter-reset":
 		bx.counterReset = css.ParseCounterOps(val, 0)
 	case "counter-set":
@@ -1201,8 +1274,8 @@ func (c *conv) applyDecl(st *style, bx *box, parent *style, d css.Decl) {
 		}
 	case "list-style-type", "list-style":
 		for _, t := range css.Fields(lv) {
-			if f, ok := listStyleValue(t); ok {
-				st.listStyle = f
+			if f, text, ok := c.listStyle(t); ok {
+				st.listStyle, st.listText = f, text
 				break
 			}
 		}

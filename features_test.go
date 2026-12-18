@@ -421,3 +421,73 @@ func TestFootnotes(t *testing.T) {
 		t.Error("footnotes.xml without footnotes")
 	}
 }
+
+// The kind and the colour of an underline are kept, and a double line through
+// the text.
+func TestTextDecoration(t *testing.T) {
+	tests := []struct{ html, want string }{
+		{`<u>x</u>`, `<w:u w:val="single"/>`},
+		{`<u style="text-decoration: underline double #ff0000">x</u>`, `<w:u w:val="double" w:color="FF0000"/>`},
+		{`<span style="text-decoration: underline wavy">x</span>`, `<w:u w:val="wave"/>`},
+		{`<u style="text-decoration-style: dotted; text-decoration-color: rgb(0, 128, 0)">x</u>`, `<w:u w:val="dotted" w:color="008000"/>`},
+		{`<span style="text-decoration-line: underline; text-decoration-style: dashed">x</span>`, `<w:u w:val="dash"/>`},
+		{`<u style="text-decoration: underline blue">x</u>`, `<w:u w:val="single" w:color="0000FF"/>`},
+		{`<u style="text-decoration-style: double; text-decoration: underline">x</u>`, `<w:u w:val="single"/>`},
+		{`<u style="text-decoration-style: double"><span>x</span></u>`, `<w:u w:val="double"/>`},
+		{`<span style="text-decoration: underline wavy"><u>x</u></span>`, `<w:u w:val="single"/>`},
+		{`<a href="https://example.com/" style="text-decoration-style: dotted">x</a>`, `<w:rStyle w:val="Hyperlink"/><w:u w:val="dotted"/>`},
+		{`<s>x</s>`, `<w:strike/>`},
+		{`<s style="text-decoration-style: double">x</s>`, `<w:dstrike/>`},
+		{`<span style="text-decoration: line-through double">x</span>`, `<w:dstrike/>`},
+		{`<u><s style="text-decoration-style: double">x</s></u>`, `<w:dstrike/><w:u w:val="single"/>`},
+	}
+	for _, tt := range tests {
+		if got := body(t, "<p>"+tt.html+"</p>", nil); !strings.Contains(got, "<w:rPr>"+tt.want+"</w:rPr>") {
+			t.Errorf("%s: got %s, want %s", tt.html, got, tt.want)
+		}
+	}
+}
+
+// Word takes the height of an empty paragraph from its mark.
+func TestEmptyParagraphSize(t *testing.T) {
+	tests := []struct{ html, want string }{
+		{`<p><br></p>`, `<w:p></w:p>`},
+		{`<p style="font-size: 24pt"><br></p>`, `<w:p><w:pPr><w:rPr><w:sz w:val="48"/><w:szCs w:val="48"/></w:rPr></w:pPr></w:p>`},
+		{`<p style="font-size: 6pt"><br></p>`, `<w:p><w:pPr><w:rPr><w:sz w:val="12"/><w:szCs w:val="12"/></w:rPr></w:pPr></w:p>`},
+		{`<p style="text-align: center; font-family: Georgia"><br></p>`, `<w:jc w:val="center"/><w:rPr><w:rFonts w:ascii="Georgia" w:hAnsi="Georgia" w:eastAsia="Georgia" w:cs="Georgia"/></w:rPr></w:pPr></w:p>`},
+		{`<p><span style="font-size: 24pt"><br></span></p>`, `<w:rPr><w:sz w:val="48"/><w:szCs w:val="48"/></w:rPr></w:pPr></w:p>`},
+		{`<h1><br></h1>`, `<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr></w:p>`},
+		{`<p style="font-size: 24pt">x</p>`, `<w:p><w:r><w:rPr><w:sz w:val="48"/><w:szCs w:val="48"/></w:rPr><w:t>x</w:t></w:r></w:p>`},
+	}
+	for _, tt := range tests {
+		if got := body(t, tt.html, nil); !strings.Contains(got, tt.want) {
+			t.Errorf("%s: got %s, want %s", tt.html, got, tt.want)
+		}
+	}
+}
+
+// The bookmark of an inline element is around its text.
+func TestInlineBookmarks(t *testing.T) {
+	const start, end = `<w:bookmarkStart w:id="1" w:name="b"/>`, `<w:bookmarkEnd w:id="1"/>`
+	tests := []struct{ name, html, want string }{
+		{"text", `<p>a <span id="b">target</span> c</p>`, `<w:r><w:t xml:space="preserve">a </w:t></w:r>` + start + `<w:r><w:t>target</w:t></w:r>` + end + `<w:r><w:t xml:space="preserve"> c</w:t></w:r>`},
+		{"at the start of a paragraph", `<p><span id="b">target</span> c</p>`, `<w:p>` + start + `<w:r><w:t>target</w:t></w:r>` + end},
+		{"formatting in it", `<p><span id="b">x <b>y</b></span>z</p>`, start + `<w:r><w:t xml:space="preserve">x </w:t></w:r><w:r><w:rPr><w:b/><w:bCs/></w:rPr><w:t>y</w:t></w:r>` + end + `<w:r><w:t>z</w:t></w:r>`},
+		{"without text", `<p>a<span id="b"></span>c</p>`, `<w:r><w:t>a</w:t></w:r>` + start + end + `<w:r><w:t>c</w:t></w:r>`},
+		{"a line break and spaces", `<p>a <span id="b"> x <br></span>y</p>`, start + `<w:r><w:t>x</w:t></w:r><w:r><w:br/></w:r>` + end + `<w:r><w:t>y</w:t></w:r>`},
+		{"in a link", `<p><a href="https://example.com/">x <span id="b">y</span> z</a></p>`, `<w:t xml:space="preserve">x </w:t></w:r>` + start + `<w:r><w:rPr><w:rStyle w:val="Hyperlink"/></w:rPr><w:t>y</w:t></w:r>` + end + `<w:r><w:rPr><w:rStyle w:val="Hyperlink"/></w:rPr><w:t xml:space="preserve"> z</w:t></w:r></w:hyperlink>`},
+		{"around a link", `<p><span id="b">x <a href="https://example.com/">y</a></span> z</p>`, `<w:t>y</w:t></w:r></w:hyperlink>` + end + `<w:r><w:t xml:space="preserve"> z`},
+		{"a named anchor", `<p><a name="b">x</a> y</p>`, start + `<w:r><w:t>x</w:t></w:r>` + end},
+		{"around paragraphs", `<span id="b"><p>x</p><p>y</p></span>`, `<w:p>` + start + end + `<w:r><w:t>x</w:t></w:r></w:p>`},
+	}
+	for _, tt := range tests {
+		parts := convert(t, tt.html+`<p><a href="#b">go</a></p>`, nil)
+		checkPackage(t, parts)
+		if got := string(parts["word/document.xml"]); !strings.Contains(got, tt.want) {
+			t.Errorf("%s: got %s\nwant %s", tt.name, got[strings.Index(got, "<w:body>"):], tt.want)
+		}
+		if got := string(parts["word/document.xml"]); strings.Count(got, "<w:bookmarkStart") != 1 || strings.Count(got, "<w:bookmarkEnd") != 1 {
+			t.Errorf("%s: a bookmark without a start or an end", tt.name)
+		}
+	}
+}

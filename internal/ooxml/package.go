@@ -42,12 +42,16 @@ func Write(w io.Writer, doc *model.Document, opt Options) error {
 	d.addRel(relStyles, "styles.xml", false)
 	d.addRel(relSettings, "settings.xml", false)
 
+	if opt.Reference != nil {
+		doc.StyleNums = nil
+	}
 	styles := stylesXML(doc)
 	hasNums := len(doc.Nums) > 0
 	var numbering []byte
 	var extra []part // parts copied from the reference
 	evenOdd := false
 	if ref != nil {
+		state.reference = true
 		if ref.Styles != nil {
 			merged, idMap, err := mergeStyles(ref.Styles, styles)
 			if err != nil {
@@ -57,7 +61,7 @@ func Write(w io.Writer, doc *model.Document, opt Options) error {
 		}
 		if ref.numParts != nil {
 			state.numOffset = ref.numMax
-			abs, nums := numberingParts(doc.Nums, ref.numAbs, ref.numMax)
+			abs, nums := newDocWriter(state).numbering(doc.Nums, ref.numAbs, false)
 			numbering = mergeNumbering(ref.numParts, abs, nums)
 			hasNums = true
 			extra = append(extra, relsPart("numbering.xml", ref.Numbering.rels)...)
@@ -94,7 +98,7 @@ func Write(w io.Writer, doc *model.Document, opt Options) error {
 		}
 	}
 	if hasNums && numbering == nil {
-		abs, nums := numberingParts(doc.Nums, 0, 0)
+		abs, nums := newDocWriter(state).numbering(doc.Nums, 0, ref == nil)
 		var b buf
 		b.s(xmlHeader, `<w:numbering xmlns:w="`, nsW, `">`, string(abs), string(nums), `</w:numbering>`)
 		numbering = b.Bytes()
@@ -334,66 +338,91 @@ func appXML() []byte {
 
 // ---- numbering ----
 
-var bulletGlyphs = [3]string{"•", "◦", "▪"} // bullet, white bullet, small square
-
-// numberingParts writes the abstract numbering definitions and the
-// numbering instances of the document's lists, with absOff added to the
-// abstract ids and numOff to the instance ids.
-func numberingParts(nums []model.NumDef, absOff, numOff int) (abstracts, instances []byte) {
-	var b buf
-	// One abstract definition per format; every list instance refers to one
-	// and restarts its own counter.
-	abstract := map[model.NumFormat]int{}
+// numbering writes the list definitions and the list instances of the
+// document, with absOff added to the ids of the definitions and numOff to
+// those of the instances. Definitions are tied to heading styles only where
+// linked says that the styles are ours.
+func (d *docWriter) numbering(nums []model.NumDef, absOff int, linked bool) (abstracts, instances []byte) {
+	b := &d.b
+	ids := map[*model.NumScheme]int{}
 	for _, n := range nums {
-		if _, ok := abstract[n.Format]; ok {
+		if _, ok := ids[n.Scheme]; ok {
 			continue
 		}
-		id := len(abstract)
-		abstract[n.Format] = id
+		id := len(ids) + absOff
+		ids[n.Scheme] = id
 		b.s(`<w:abstractNum w:abstractNumId="`)
-		b.i(id + absOff)
-		b.s(`"><w:multiLevelType w:val="hybridMultilevel"/>`)
-		for lvl := 0; lvl <= model.MaxListLevel; lvl++ {
-			numFmt, text := string(n.Format), "%"+strconv.Itoa(lvl+1)+"."
-			switch n.Format {
-			case model.NumBullet:
-				numFmt, text = "bullet", bulletGlyphs[lvl%3]
-			case model.NumDisc:
-				numFmt, text = "bullet", bulletGlyphs[0]
-			case model.NumCircle:
-				numFmt, text = "bullet", bulletGlyphs[1]
-			case model.NumSquare:
-				numFmt, text = "bullet", bulletGlyphs[2]
-			case model.NumNone:
-				numFmt, text = "none", ""
+		b.i(id)
+		kind := "hybridMultilevel"
+		if n.Scheme.Multi {
+			kind = "multilevel"
+		}
+		b.s(`"><w:multiLevelType w:val="`, kind, `"/>`)
+		for i := range n.Scheme.Levels {
+			if l := &n.Scheme.Levels[i]; l.Format != "" {
+				d.numLevel(i, l, linked)
 			}
-			b.s(`<w:lvl w:ilvl="`)
-			b.i(lvl)
-			b.s(`"><w:start w:val="1"/><w:numFmt w:val="`, numFmt, `"/><w:lvlText w:val="`, text,
-				`"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="`)
-			b.i(720 * (lvl + 1))
-			b.s(`" w:hanging="360"/></w:pPr></w:lvl>`)
 		}
 		b.s(`</w:abstractNum>`)
 	}
-	abstracts = b.Bytes()
-	b = buf{} // abstracts keeps the bytes written so far
+	split := b.Len()
 	for _, n := range nums {
 		b.s(`<w:num w:numId="`)
-		b.i(n.ID + numOff)
+		b.i(n.ID + d.numOffset)
 		b.s(`"><w:abstractNumId w:val="`)
-		b.i(abstract[n.Format] + absOff)
+		b.i(ids[n.Scheme])
 		b.s(`"/>`)
-		if n.Format.Ordered() {
-			b.s(`<w:lvlOverride w:ilvl="`)
-			b.i(n.Level)
-			b.s(`"><w:startOverride w:val="`)
-			b.i(n.Start)
-			b.s(`"/></w:lvlOverride>`)
+		for i, start := range n.Starts {
+			if start >= 0 {
+				b.s(`<w:lvlOverride w:ilvl="`)
+				b.i(i)
+				b.s(`"><w:startOverride w:val="`)
+				b.i(start)
+				b.s(`"/></w:lvlOverride>`)
+			}
 		}
 		b.s(`</w:num>`)
 	}
-	return abstracts, b.Bytes()
+	return b.Bytes()[:split], b.Bytes()[split:]
+}
+
+// numLevel writes w:lvl. The children are in the order the schema lists them.
+func (d *docWriter) numLevel(i int, l *model.NumLevel, linked bool) {
+	b := &d.b
+	b.s(`<w:lvl w:ilvl="`)
+	b.i(i)
+	b.s(`"><w:start w:val="`)
+	b.i(l.Start)
+	b.s(`"/><w:numFmt w:val="`, string(l.Format), `"/>`)
+	if l.Style != "" && linked {
+		b.s(`<w:pStyle w:val="`, d.sid(l.Style), `"/>`)
+	}
+	if l.Legal {
+		b.s(`<w:isLgl/>`)
+	}
+	if l.Suffix != "" {
+		b.s(`<w:suff w:val="`, l.Suffix, `"/>`)
+	}
+	b.s(`<w:lvlText w:val="`)
+	b.esc(l.Text)
+	b.s(`"/><w:lvlJc w:val="left"/><w:pPr>`)
+	if l.Tab > 0 {
+		b.s(`<w:tabs><w:tab w:val="left" w:pos="`)
+		b.i(l.Tab)
+		b.s(`"/></w:tabs>`)
+	}
+	b.s(`<w:ind w:left="`)
+	b.i(l.Left)
+	if l.First > 0 {
+		b.s(`" w:firstLine="`)
+		b.i(l.First)
+	} else {
+		b.s(`" w:hanging="`)
+		b.i(-l.First)
+	}
+	b.s(`"/></w:pPr>`)
+	d.runProps(&l.Props, false)
+	b.s(`</w:lvl>`)
 }
 
 // ---- styles ----
@@ -459,7 +488,11 @@ func stylesXML(doc *model.Document) []byte {
 		size := halfPt(model.HeadingSizePt[i] * scale)
 		b.s(`<w:style w:type="paragraph" w:styleId="`, model.StyleHeadingPrefix, n, `"><w:name w:val="heading `, n, `"/>`,
 			`<w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:uiPriority w:val="9"/><w:qFormat/>`,
-			`<w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before="`, strconv.Itoa(model.HeadingSpaceBefore[i]), `" w:after="`, strconv.Itoa(model.HeadingSpaceAfter), `"/>`,
+			`<w:pPr><w:keepNext/><w:keepLines/>`)
+		if num, ok := doc.StyleNums[model.StyleHeadingPrefix+n]; ok {
+			b.numPr(num.ID, num.Level)
+		}
+		b.s(`<w:spacing w:before="`, strconv.Itoa(model.HeadingSpaceBefore[i]), `" w:after="`, strconv.Itoa(model.HeadingSpaceAfter), `"/>`,
 			`<w:outlineLvl w:val="`, strconv.Itoa(i), `"/></w:pPr>`,
 			`<w:rPr><w:b/><w:bCs/>`)
 		if i == 5 {

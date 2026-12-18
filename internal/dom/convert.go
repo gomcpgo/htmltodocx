@@ -56,10 +56,15 @@ type linkRef struct {
 	tooltip string
 }
 
+// pendingNum is the marker of a list item, or the number of a heading or
+// paragraph, until its first paragraph begins.
 type pendingNum struct {
-	id       int
-	level    int
-	explicit bool // the list is indented, so the level's own indent is wrong
+	id      int
+	level   int
+	left    int   // the indent of the item's text
+	at      int   // where the marker stands
+	implied bool  // the list level has these indents itself
+	mark    *mark // a number made from CSS counters, instead of id and level
 }
 
 const (
@@ -67,6 +72,7 @@ const (
 	itemBreak
 	itemImage
 	itemBookmark
+	itemBookmarkEnd
 	itemTab
 	itemNoteRef
 )
@@ -85,6 +91,11 @@ type paraBuilder struct {
 	props     model.ParaProps
 	owner     int // the block element that made the paragraph
 	items     []item
+	bookmarks map[string]bool // those that began here, and have not ended
+	mark      *mark
+	// The font and size of the text where the paragraph began.
+	font      string
+	halfPt    int
 	lastSpace bool // the next collapsible space would be redundant
 	// spaceAfterBox is set when an inline-block box has just ended: if the
 	// next text starts with a letter or digit, a space keeps the two apart.
@@ -112,9 +123,10 @@ type bctx struct {
 	keepLines   bool
 	owner       int // the innermost block element, numbered by startBlock
 	link        *linkRef
-	listLevel   int // -1 outside lists
-	listBase    int
-	avail       int // width available to content, twips
+	listLevel   int       // -1 outside lists
+	listIndent  int       // of the text of the list item around the content
+	above       *markPart // the number of the list item around the content, or nil
+	avail       int       // width available to content, twips
 	depth       int
 	tables      int // tables this content is nested in
 }
@@ -161,11 +173,19 @@ type conv struct {
 	usedNames  map[string]bool
 	bookmarked map[string]bool
 	nameSeq    map[string]int // next suffix to try for a bookmark base name
-	bulletNums map[model.NumFormat]int
+	schemes    map[model.NumScheme]*model.NumScheme
+	bulletNums map[*model.NumScheme]int
+	lastLists  map[int]*list // the numbered list before, by level
+	marks      map[*model.Paragraph]*mark
 	images     map[string]*imageEntry
 	imageData  map[[32]byte]*model.ImageData
 	warned     map[string]bool
 	counters   map[string][]counter // CSS counters by name, outermost first
+	counterSeq int                  // ids given to counters so far
+	// continued is the list that goes on from the one before it, while it is
+	// converted, and ended the counters whose scope has ended, for its use.
+	continued  *html.Node
+	ended      map[string]counter
 	quoteDepth int
 	// generatedBytes counts text produced by ::before and ::after.
 	generatedBytes int
@@ -188,7 +208,12 @@ func Convert(ctx context.Context, root *html.Node, opt Options) (*model.Document
 		usedNames:  map[string]bool{},
 		nameSeq:    map[string]int{},
 		bookmarked: map[string]bool{},
-		bulletNums: map[model.NumFormat]int{},
+		schemes:    map[model.NumScheme]*model.NumScheme{},
+		bulletNums: map[*model.NumScheme]int{},
+		lastLists:  map[int]*list{},
+		marks:      map[*model.Paragraph]*mark{},
+		counters:   map[string][]counter{},
+		ended:      map[string]counter{},
 		images:     map[string]*imageEntry{},
 		imageData:  map[[32]byte]*model.ImageData{},
 		warned:     map[string]bool{},
@@ -219,6 +244,7 @@ func Convert(ctx context.Context, root *html.Node, opt Options) (*model.Document
 		c.flushPara()
 	}
 	c.spaceBlocks(c.doc.Blocks)
+	c.number()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -467,6 +493,9 @@ func (c *conv) element(n *html.Node, bc bctx) {
 		return
 	}
 	if bx.hasCounters() {
+		if carriesOn(n) {
+			c.keepCounters(&bx)
+		}
 		c.applyCounters(n, n.Parent, &bx)
 	}
 
@@ -580,6 +609,10 @@ func (c *conv) generic(n *html.Node, bc bctx, st style, bx box, quote bool) {
 	if quote {
 		c.text("”", &bc)
 	}
+	if n.Data == "a" {
+		c.endBookmark(attr(n, "name"), &bc)
+	}
+	c.endBookmark(attr(n, "id"), &bc)
 	if bx.inlineBox && c.para != nil {
 		c.para.spaceAfterBox = true
 	}
@@ -776,7 +809,12 @@ func (c *conv) blockBody(n *html.Node, bc bctx, st style, bx box, o blockOpts) {
 	}
 	c.maybeBookmark(n, o.bookmark)
 
-	c.generated(n, &bc, css.Before)
+	pn := c.pendingNum
+	if !c.numbered(n, &bc, &bx, nil) {
+		c.generated(n, &bc, css.Before)
+	}
+	numbered := c.pendingNum != pn
+	pn = c.pendingNum
 	switch {
 	case o.pre && st.ws == wsPre:
 		c.preformatted(n, bc)
@@ -787,6 +825,9 @@ func (c *conv) blockBody(n *html.Node, bc bctx, st style, bx box, o blockOpts) {
 	}
 	c.generated(n, &bc, css.After)
 	c.flushPara()
+	if numbered && c.pendingNum == pn {
+		c.forcePendingNum(&bc)
+	}
 }
 
 // maxBoxTables is how deeply boxes nest as tables. Deeper boxes are drawn
@@ -884,7 +925,7 @@ func (c *conv) boxBlock(n *html.Node, bc bctx, st style, bx box, o blockOpts) bo
 		c.pendingBreak = c.pendingBreak || pageBreak
 		return true
 	}
-	if p, ok := blocks[0].(*model.Paragraph); ok && len(blocks) == 1 && p.Props.Num == nil {
+	if p, ok := blocks[0].(*model.Paragraph); ok && len(blocks) == 1 && (p.Props.Num == nil || c.marks[p] != nil) {
 		// Move the paragraph from the cell's frame to the page's.
 		pp := &p.Props
 		left := indent + borderInset(edges[startSide(st.rtl)])
@@ -1021,7 +1062,7 @@ func (c *conv) preformatted(n *html.Node, bc bctx) {
 	}
 	for i := len(p.items) - 1; i >= 0; i-- {
 		it := &p.items[i]
-		if it.kind == itemBookmark {
+		if it.isBookmark() {
 			continue
 		}
 		if n := len(it.text); it.kind == itemText && n > 0 && it.text[n-1] == '\n' {
@@ -1051,7 +1092,10 @@ func (c *conv) ensurePara(bc *bctx) {
 	if c.para != nil {
 		return
 	}
-	p := &paraBuilder{lastSpace: true, owner: bc.owner}
+	p := &paraBuilder{lastSpace: true, owner: bc.owner, font: bc.st.font}
+	if bc.st.sizeSet {
+		p.halfPt = int(math.Round(bc.st.emPt * 2))
+	}
 	font := bc.st.font
 	if font == "" && bc.paraStyle == model.StyleSourceCode {
 		font = model.MonoFont
@@ -1084,16 +1128,22 @@ func (c *conv) ensurePara(bc *bctx) {
 		c.pendingBreak = false
 	}
 	if pn := c.pendingNum; pn != nil {
-		p.props.Num = &model.NumRef{ID: pn.id, Level: pn.level}
-		if pn.explicit {
-			p.props.FirstLine = -360
-		} else {
+		switch {
+		case pn.mark != nil:
+			p.mark, p.force = pn.mark, true
+			p.props.Num = &model.NumRef{Indented: true}
+			pn.mark.place(&p.props)
+		case pn.implied && p.props.IndentLeft == pn.left:
+			p.props.Num = &model.NumRef{ID: pn.id, Level: pn.level}
 			p.props.IndentLeft, p.props.FirstLine = 0, 0
+		default:
+			p.props.Num = &model.NumRef{ID: pn.id, Level: pn.level, Indented: true}
+			p.props.FirstLine = pn.at - p.props.IndentLeft
 		}
 		c.pendingNum = nil
 	}
 	for _, name := range c.pendingBookmarks {
-		p.items = append(p.items, item{kind: itemBookmark, text: []byte(name)})
+		p.bookmark(name)
 	}
 	c.pendingBookmarks = c.pendingBookmarks[:0]
 	if c.carry != nil {
@@ -1111,6 +1161,11 @@ func (c *conv) runProps(bc *bctx) model.RunProps {
 		Italic:    st.italic,
 		Underline: st.underline,
 		Strike:    st.strike,
+
+		UnderlineStyle: st.underlineStyle,
+		UnderlineColor: st.underlineColor,
+		DoubleStrike:   st.doubleStrike,
+
 		SmallCaps: st.smallCaps,
 		Caps:      st.caps,
 		Color:     st.color,
@@ -1216,7 +1271,7 @@ func (c *conv) addText(s string, bc *bctx, pre bool) {
 func (p *paraBuilder) trimTrailing() {
 	for i := len(p.items) - 1; i >= 0; i-- {
 		it := &p.items[i]
-		if it.kind == itemBookmark {
+		if it.isBookmark() {
 			continue
 		}
 		if it.kind != itemText || it.pre {
@@ -1247,7 +1302,7 @@ func (c *conv) flushPara() {
 	// A line break at the very end of a block adds no line in a browser,
 	// unless it is all the block contains.
 	for i := len(p.items) - 1; i >= 0; i-- {
-		if p.items[i].kind == itemBookmark {
+		if p.items[i].isBookmark() {
 			continue
 		}
 		if p.items[i].kind == itemBreak {
@@ -1262,6 +1317,12 @@ func (c *conv) flushPara() {
 	var cur *model.Link
 	var curRef *linkRef
 	content := false
+	ended := map[string]bool{}
+	for i := range p.items {
+		if p.items[i].kind == itemBookmarkEnd {
+			ended[string(p.items[i].text)] = true
+		}
+	}
 	for i := range p.items {
 		it := &p.items[i]
 		var in model.Inline
@@ -1279,12 +1340,18 @@ func (c *conv) flushPara() {
 			in = it.img
 			content = true
 		case itemBookmark:
-			in = &model.Bookmark{Name: string(it.text)}
+			in = &model.Bookmark{Name: string(it.text), Open: ended[string(it.text)]}
+		case itemBookmarkEnd:
+			in = &model.BookmarkEnd{Name: string(it.text)}
 		case itemNoteRef:
 			in = &model.FootnoteRef{ID: it.note}
 			content = true
 		}
-		if it.kind != itemBookmark && it.link != curRef {
+		if it.kind == itemBookmarkEnd && it.link == nil {
+			// The element that ends here is around the link before it.
+			cur, curRef = nil, nil
+		}
+		if !it.isBookmark() && it.link != curRef {
 			cur, curRef = nil, it.link
 			if it.link != nil {
 				cur = &model.Link{URL: it.link.url, Anchor: it.link.anchor, Tooltip: it.link.tooltip}
@@ -1300,12 +1367,20 @@ func (c *conv) flushPara() {
 	if !content && !p.force {
 		// Nothing to show: hand what the paragraph was carrying to the next.
 		for i := range p.items {
-			c.pendingBookmarks = append(c.pendingBookmarks, string(p.items[i].text))
+			if p.items[i].kind == itemBookmark {
+				c.pendingBookmarks = append(c.pendingBookmarks, string(p.items[i].text))
+			}
 		}
 		if p.props.PageBreakBefore {
 			c.pendingBreak = true
 		}
 		return
+	}
+	if !content {
+		para.Props.MarkFont, para.Props.MarkHalfPt = p.font, p.halfPt
+	}
+	if p.mark != nil {
+		c.marks[para] = p.mark
 	}
 	c.appendBlock(para, p.owner)
 }
@@ -1366,10 +1441,34 @@ func (c *conv) bookmark(id string) {
 	c.bookmarked[id] = true
 	name := c.bookmarkName(id)
 	if c.para != nil {
-		c.para.items = append(c.para.items, item{kind: itemBookmark, text: []byte(name)})
+		c.para.bookmark(name)
 	} else {
 		c.pendingBookmarks = append(c.pendingBookmarks, name)
 	}
+}
+
+func (it *item) isBookmark() bool { return it.kind == itemBookmark || it.kind == itemBookmarkEnd }
+
+// bookmark begins a bookmark here, which is empty unless endBookmark follows.
+func (p *paraBuilder) bookmark(name string) {
+	if p.bookmarks == nil {
+		p.bookmarks = map[string]bool{}
+	}
+	p.bookmarks[name] = true
+	p.items = append(p.items, item{kind: itemBookmark, text: []byte(name)})
+}
+
+// endBookmark puts the end of the bookmark for an id after the text of its
+// element. A bookmark that began in another paragraph stays empty.
+func (c *conv) endBookmark(id string, bc *bctx) {
+	if id == "" || !c.bookmarked[id] || c.para == nil {
+		return
+	}
+	name := c.bookmarkName(id)
+	if c.para.bookmarks[name] {
+		c.para.items = append(c.para.items, item{kind: itemBookmarkEnd, text: []byte(name), link: bc.link})
+	}
+	delete(c.para.bookmarks, name)
 }
 
 // maybeBookmark bookmarks the element's id if something links to it, or
@@ -1406,120 +1505,6 @@ func (c *conv) linkTarget(n *html.Node) *linkRef {
 		return nil // javascript:, data: and the like
 	}
 	return &linkRef{url: u.String(), tooltip: strings.TrimSpace(attr(n, "title"))}
-}
-
-// ---- lists ----
-
-func (c *conv) newNum(format model.NumFormat, start, level int) int {
-	if !format.Ordered() {
-		if id, ok := c.bulletNums[format]; ok {
-			return id
-		}
-	}
-	id := len(c.doc.Nums) + 1
-	c.doc.Nums = append(c.doc.Nums, model.NumDef{ID: id, Format: format, Level: level, Start: start})
-	if !format.Ordered() {
-		c.bulletNums[format] = id
-	}
-	return id
-}
-
-func (c *conv) list(n *html.Node, bc bctx, st style, bx box) {
-	c.flushPara()
-	c.forcePendingNum(&bc)
-	c.startBlock(&bc, &bx)
-	if bx.breakBefore {
-		c.pendingBreak = true
-	}
-	level := min(bc.listLevel+1, model.MaxListLevel)
-	if bc.listLevel < 0 {
-		bc.listBase = bc.indent + bx.marginStart
-	}
-	bc.listLevel = level
-	bc.st = st
-	bc.align, bc.line, bc.firstLine, bc.bidi = st.align, st.line, st.textIndent, st.rtl
-	if bx.bgSet && !(bx.bg == "FFFFFF" && bc.shade == "") {
-		bc.shade = bx.bg
-	}
-
-	format := st.listStyle
-	if format == "" {
-		format = model.NumBullet
-	}
-	start := 1
-	if n.Data == "ol" {
-		if v, err := strconv.Atoi(strings.TrimSpace(attr(n, "start"))); err == nil && v >= 0 && v < 1<<20 {
-			start = v
-		}
-		if hasAttr(n, "reversed") {
-			c.warn("list", "reversed lists are numbered upwards")
-		}
-	}
-	numID := c.newNum(format, start, level)
-	c.maybeBookmark(n, false)
-
-	for ch := n.FirstChild; ch != nil; ch = ch.NextSibling {
-		switch {
-		case ch.Type == html.ElementNode && ch.Data == "li" && ch.Namespace == "":
-			c.listItem(ch, bc, numID, level)
-		case ch.Type == html.ElementNode:
-			c.element(ch, bc)
-		case ch.Type == html.TextNode:
-			c.text(ch.Data, &bc)
-		}
-	}
-	c.flushPara()
-	c.endBlock(&bc, &bx)
-	if bx.breakAfter {
-		c.pendingBreak = true
-	}
-}
-
-func (c *conv) listItem(n *html.Node, bc bctx, numID, level int) {
-	if hasAttr(n, "hidden") || (c.notesGone[n] && !c.inNote) {
-		return
-	}
-	st, bx := c.computeStyle(n, &bc.st)
-	if bx.display == "none" {
-		return
-	}
-	c.flushPara()
-	if bx.hasCounters() {
-		c.applyCounters(n, n.Parent, &bx)
-	}
-	bc.depth++
-	bx.marginStart = 0
-	if c.doc.Nums[numID-1].Format == model.NumNone {
-		// An item without a marker that is a box or a flex or grid
-		// container, such as a card in a list of cards, is laid out like
-		// any block: a paragraph style and number would only get in the way.
-		shade, shaded := boxShade(&bc, &bx)
-		if _, drawn := boxEdges(&bx, shade, shaded); drawn || bx.layout != "" {
-			bc.indent = bc.listBase + 720*level
-			c.block(n, bc, st, bx, blockOpts{})
-			return
-		}
-	}
-	c.startBlock(&bc, &bx)
-	c.enterBlock(&bc, st, bx)
-	bc.indent = bc.listBase + 720*(level+1)
-	bc.paraStyle = model.StyleListParagraph
-	pn := &pendingNum{id: numID, level: level, explicit: bc.listBase != 0}
-	c.pendingNum = pn
-	c.maybeBookmark(n, false)
-	c.generated(n, &bc, css.Before)
-	if bx.layout != "" {
-		c.layoutChildren(n, bc, bx)
-	} else {
-		c.children(n, bc)
-	}
-	c.generated(n, &bc, css.After)
-	c.flushPara()
-	if c.pendingNum == pn {
-		c.forcePendingNum(&bc)
-	}
-	c.pendingNum = nil
-	c.endBlock(&bc, &bx)
 }
 
 // isTOCMarker reports whether an element marks where the table of contents
