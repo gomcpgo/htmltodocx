@@ -23,7 +23,6 @@ jobs:
           # The oldest Go version that the module supports.
           - { os: ubuntu-latest, go: go.mod }
           - { os: ubuntu-latest, go: stable }
-          - { os: macos-latest, go: stable }
           - { os: windows-latest, go: stable }
     steps:
       - uses: actions/checkout@v7
@@ -35,6 +34,22 @@ jobs:
         if: matrix.go != 'go.mod'
         with:
           go-version: ${{ matrix.go }}
+      - run: go version
+      - run: go vet ./...
+      - run: go test ./...
+
+  # A Mac can take many minutes to come on GitHub's free runners, so macOS
+  # is tested after a merge and does not hold up pull requests. The job
+  # below builds for macOS on every pull request.
+  test-macos:
+    name: test (macos-latest, Go stable)
+    if: github.event_name == 'push'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
       - run: go version
       - run: go vet ./...
       - run: go test ./...
