@@ -219,7 +219,7 @@ func TestTOC(t *testing.T) {
 			name: "a heading that also has an id keeps both bookmarks",
 			html: `<p><a href="#h">to</a></p><h1 id="h">Head</h1>`,
 			opts: toc,
-			want: []string{`<w:bookmarkStart w:id="1" w:name="_Toc1"/><w:bookmarkStart w:id="2" w:name="h"/><w:bookmarkEnd w:id="2"/>`, `<w:bookmarkEnd w:id="1"/>`},
+			want: []string{`<w:bookmarkStart w:id="1" w:name="_Toc1"/><w:bookmarkStart w:id="2" w:name="h"/><w:r><w:t>Head</w:t></w:r><w:bookmarkEnd w:id="2"/><w:bookmarkEnd w:id="1"/>`},
 		},
 	}
 	for _, tt := range tests {
@@ -466,8 +466,8 @@ func TestEmptyParagraphSize(t *testing.T) {
 	}
 }
 
-// The bookmark of an inline element is around its text.
-func TestInlineBookmarks(t *testing.T) {
+// The bookmark of an element is around its text.
+func TestBookmarks(t *testing.T) {
 	const start, end = `<w:bookmarkStart w:id="1" w:name="b"/>`, `<w:bookmarkEnd w:id="1"/>`
 	tests := []struct{ name, html, want string }{
 		{"text", `<p>a <span id="b">target</span> c</p>`, `<w:r><w:t xml:space="preserve">a </w:t></w:r>` + start + `<w:r><w:t>target</w:t></w:r>` + end + `<w:r><w:t xml:space="preserve"> c</w:t></w:r>`},
@@ -479,6 +479,10 @@ func TestInlineBookmarks(t *testing.T) {
 		{"around a link", `<p><span id="b">x <a href="https://example.com/">y</a></span> z</p>`, `<w:t>y</w:t></w:r></w:hyperlink>` + end + `<w:r><w:t xml:space="preserve"> z`},
 		{"a named anchor", `<p><a name="b">x</a> y</p>`, start + `<w:r><w:t>x</w:t></w:r>` + end},
 		{"around paragraphs", `<span id="b"><p>x</p><p>y</p></span>`, `<w:p>` + start + end + `<w:r><w:t>x</w:t></w:r></w:p>`},
+		{"a paragraph", `<p id="b">x <b>y</b></p>`, `<w:p>` + start + `<w:r><w:t xml:space="preserve">x </w:t></w:r><w:r><w:rPr><w:b/><w:bCs/></w:rPr><w:t>y</w:t></w:r>` + end + `</w:p>`},
+		{"a heading", `<h2 id="b">x</h2>`, start + `<w:r><w:t>x</w:t></w:r>` + end + `</w:p>`},
+		{"a paragraph without text", `<p id="b"></p><p>x</p>`, `<w:p>` + start + end + `<w:r><w:t>x</w:t></w:r></w:p>`},
+		{"a block around paragraphs", `<div id="b"><p>x</p><p>y</p></div>`, `<w:p>` + start + end + `<w:r><w:t>x</w:t></w:r></w:p>`},
 	}
 	for _, tt := range tests {
 		parts := convert(t, tt.html+`<p><a href="#b">go</a></p>`, nil)
