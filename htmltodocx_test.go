@@ -611,13 +611,14 @@ func TestStructure(t *testing.T) {
 			want: []string{`<w:tcBorders><w:right w:val="single" w:sz="8" w:space="0" w:color="000000"/></w:tcBorders>`},
 		},
 		{
-			// In a right-to-left table Word reads left and right as start
-			// and end, so sides on the page are mirrored in the file.
+			// In a right-to-left table Word reads the left and right borders
+			// as start and end, so they are mirrored in the file. Cell margins
+			// stay on their side of the page.
 			name: "a right-to-left table",
 			html: `<table dir="rtl" align="right"><tr><td style="border-left: 3pt solid #ff0000; border-right: 1pt solid #0000ff; padding-inline-start: 20pt">First</td><td>Second</td></tr></table>`,
 			want: []string{`<w:tblStyle w:val="TablePlain"/><w:bidiVisual/><w:tblW w:w="0" w:type="auto"/><w:jc w:val="left"/>`,
 				`<w:tcBorders><w:left w:val="single" w:sz="8" w:space="0" w:color="0000FF"/><w:right w:val="single" w:sz="24" w:space="0" w:color="FF0000"/></w:tcBorders>`,
-				`<w:tcMar><w:left w:w="400" w:type="dxa"/></w:tcMar>`,
+				`<w:tcMar><w:right w:w="400" w:type="dxa"/></w:tcMar>`,
 				`First`, `Second`},
 		},
 		{

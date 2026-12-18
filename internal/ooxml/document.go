@@ -638,7 +638,8 @@ func (b *buf) margins(elem string, m *[4]int) {
 }
 
 // mirror swaps the left and right sides of a right-to-left table, where Word
-// reads them as the start and the end.
+// reads them as the start and the end. That is so for borders, but not for cell
+// margins, which stay on their side of the page (measured in Word 16).
 func mirror[T any](s *[4]T, bidi bool) *[4]T {
 	if s == nil || !bidi {
 		return s
@@ -681,7 +682,7 @@ func (d *docWriter) table(t *model.Table) {
 	if t.Fixed {
 		b.s(`<w:tblLayout w:type="fixed"/>`)
 	}
-	b.margins("tblCellMar", mirror(t.CellMargins, t.BidiVisual))
+	b.margins("tblCellMar", t.CellMargins)
 	b.s(`</w:tblPr><w:tblGrid>`)
 	for _, w := range t.Cols {
 		b.s(`<w:gridCol w:w="`)
@@ -732,7 +733,7 @@ func (d *docWriter) table(t *model.Table) {
 			if cell.Shade != "" {
 				b.s(`<w:shd w:val="clear" w:color="auto" w:fill="`, cell.Shade, `"/>`)
 			}
-			b.margins("tcMar", mirror(cell.Margins, t.BidiVisual))
+			b.margins("tcMar", cell.Margins)
 			if cell.VAlign != "" {
 				b.s(`<w:vAlign w:val="`, cell.VAlign, `"/>`)
 			}
