@@ -176,12 +176,13 @@ func (c *conv) noteRef(n *html.Node, ni *noteInfo, bc bctx, st style) {
 	}
 	c.para.items = append(c.para.items, item{kind: itemNoteRef, note: ni.fn.ID, link: bc.link})
 	c.para.lastSpace = false
-	ni.fn.Blocks = c.noteBlocks(ni.n, bc)
+	ni.fn.Blocks = c.noteBlocks(ni.n, bc, model.StyleFootnoteText)
 }
 
-// noteBlocks converts a note's content into its own list of blocks, in the
-// footnote text style, setting aside the paragraph being built.
-func (c *conv) noteBlocks(n *html.Node, bc bctx) []model.Block {
+// noteBlocks converts the content of a note, a header or a footer into its
+// own list of blocks, in a paragraph style, setting aside the paragraph being
+// built.
+func (c *conv) noteBlocks(n *html.Node, bc bctx, paraStyle string) []model.Block {
 	var blocks []model.Block
 	sink, para, num, brk, bms, carry, space := c.sink, c.para, c.pendingNum, c.pendingBreak, c.pendingBookmarks, c.carry, c.spaceBefore
 	c.sink, c.para, c.pendingNum, c.pendingBreak, c.pendingBookmarks, c.carry, c.spaceBefore = &blocks, nil, nil, false, nil, nil, false
@@ -191,7 +192,7 @@ func (c *conv) noteBlocks(n *html.Node, bc bctx) []model.Block {
 		st:        style{emPt: model.BaseSizePt},
 		listLevel: -1,
 		avail:     c.opt.TextWidth,
-		paraStyle: model.StyleFootnoteText,
+		paraStyle: paraStyle,
 		depth:     bc.depth,
 	}
 	c.children(n, nbc)

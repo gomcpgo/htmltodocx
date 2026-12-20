@@ -268,8 +268,11 @@ func TestPageDecls(t *testing.T) {
 	if strings.Join(got, " ") != want {
 		t.Errorf("got %q, want %q", strings.Join(got, " "), want)
 	}
-	if s.PageRulesSkipped() != 2 {
-		t.Errorf("skipped %d rules, want 2", s.PageRulesSkipped())
+	if s.PageRulesSkipped() != 1 {
+		t.Errorf("skipped %d rules, want 1", s.PageRulesSkipped())
+	}
+	if d := s.NamedPageDecls("wide"); len(d) != 1 || d[0].Prop+"="+d[0].Value != "size=landscape" {
+		t.Errorf("named page: got %v", d)
 	}
 	if s.Len() != 1 {
 		t.Errorf("the p rule should still be parsed: %d rules", s.Len())

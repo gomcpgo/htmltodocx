@@ -201,7 +201,7 @@ func Convert(ctx context.Context, r io.Reader, w io.Writer, opts *Options) error
 		CSS:       int(o.CSS),
 		TOCLevels: tocLevels(o),
 		Page: func(pc model.PageCSS) (int, int) {
-			wopt = pageOptions(o.Page, withReference(pc, ref))
+			wopt.Page = pageOptions(o.Page, withReference(pc, ref))
 			if ref != nil {
 				wopt.Reference = ref
 				if p := ref.Page; p.Header >= 0 && p.Footer >= 0 {
@@ -209,8 +209,15 @@ func Convert(ctx context.Context, r io.Reader, w io.Writer, opts *Options) error
 				}
 				wopt.Gutter = max(ref.Page.Gutter, 0)
 			}
-			return wopt.PageWidth - wopt.MarginLeft - wopt.MarginRight,
-				wopt.PageHeight - wopt.MarginTop - wopt.MarginBottom
+			return textArea(wopt.Page)
+		},
+		NamedPage: func(name string, pc model.PageCSS) (int, int) {
+			p := namedPage(wopt.Page, pc)
+			if wopt.Named == nil {
+				wopt.Named = map[string]ooxml.Page{}
+			}
+			wopt.Named[name] = p
+			return textArea(p)
 		},
 	}
 	if o.BaseURL != "" {
@@ -252,10 +259,14 @@ func ConvertString(ctx context.Context, htmlText string, opts *Options) ([]byte,
 
 const minTextArea = 1440 // never let margins squeeze the text below an inch
 
+// defaultDistance is the distance of the header and the footer from the edge
+// of the paper, half an inch.
+const defaultDistance = 708
+
 // pageOptions settles the page setup. What the caller sets in Page wins;
 // what it leaves unset comes from the document's @page rules, and then from
 // the defaults (A4 portrait, one inch margins).
-func pageOptions(p Page, pc model.PageCSS) ooxml.Options {
+func pageOptions(p Page, pc model.PageCSS) ooxml.Page {
 	var w, h int
 	switch {
 	case p.Size.Width > 0 && p.Size.Height > 0:
@@ -285,7 +296,7 @@ func pageOptions(p Page, pc model.PageCSS) ooxml.Options {
 		side(pc.Margins[model.Bottom], &m.Bottom)
 		side(pc.Margins[model.Left], &m.Left)
 	}
-	o := ooxml.Options{
+	o := ooxml.Page{
 		PageWidth:    w,
 		PageHeight:   h,
 		Landscape:    w > h,
@@ -293,14 +304,58 @@ func pageOptions(p Page, pc model.PageCSS) ooxml.Options {
 		MarginRight:  max(int(m.Right), 0),
 		MarginBottom: max(int(m.Bottom), 0),
 		MarginLeft:   max(int(m.Left), 0),
+		HeaderDist:   defaultDistance,
+		FooterDist:   defaultDistance,
 	}
-	if w-o.MarginLeft-o.MarginRight < minTextArea {
+	distances(&o, pc)
+	fitText(&o)
+	return o
+}
+
+// namedPage settles the setup of a named page: what its @page rules ask
+// for, over the setup of the plain pages.
+func namedPage(o ooxml.Page, pc model.PageCSS) ooxml.Page {
+	if pc.Width > 0 && pc.Height > 0 {
+		o.PageWidth, o.PageHeight = pc.Width, pc.Height
+	}
+	if pc.Orientation != "" && (pc.Orientation == "landscape") == (o.PageWidth < o.PageHeight) {
+		o.PageWidth, o.PageHeight = o.PageHeight, o.PageWidth
+	}
+	o.Landscape = o.PageWidth > o.PageHeight
+	for side, m := range map[int]*int{model.Top: &o.MarginTop, model.Right: &o.MarginRight, model.Bottom: &o.MarginBottom, model.Left: &o.MarginLeft} {
+		if pc.Margins[side] >= 0 {
+			*m = pc.Margins[side]
+		}
+	}
+	distances(&o, pc)
+	fitText(&o)
+	return o
+}
+
+// distances takes the distances of the header and the footer that @page
+// rules give.
+func distances(o *ooxml.Page, pc model.PageCSS) {
+	if pc.Header >= 0 {
+		o.HeaderDist = pc.Header
+	}
+	if pc.Footer >= 0 {
+		o.FooterDist = pc.Footer
+	}
+}
+
+// fitText drops margins that leave less than minTextArea for the text.
+func fitText(o *ooxml.Page) {
+	if o.PageWidth-o.MarginLeft-o.MarginRight < minTextArea {
 		o.MarginLeft, o.MarginRight = 0, 0
 	}
-	if h-o.MarginTop-o.MarginBottom < minTextArea {
+	if o.PageHeight-o.MarginTop-o.MarginBottom < minTextArea {
 		o.MarginTop, o.MarginBottom = 0, 0
 	}
-	return o
+}
+
+// textArea returns the width and height of the text on a page.
+func textArea(o ooxml.Page) (int, int) {
+	return o.PageWidth - o.MarginLeft - o.MarginRight, o.PageHeight - o.MarginTop - o.MarginBottom
 }
 
 // maxResourceBytes caps what DirLoader will read for one resource.

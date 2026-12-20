@@ -93,6 +93,24 @@ type Document struct {
 	// Footnotes are numbered from 1 in the order of their references, which
 	// is the order Word numbers them in.
 	Footnotes []*Footnote
+	// Sections has at least one section. Each but the last ends with the
+	// paragraph whose Section it is, and the last ends with the document.
+	Sections []*Section
+}
+
+// Section is a part of the document on pages of one setup.
+type Section struct {
+	Page string // the name of its @page rule, or "" for the plain one
+	// Headers holds its own headers and footers. A section without one of
+	// a kind shows that of the section before it, as in Word.
+	Headers []*Header
+}
+
+// Header is a header or footer of a section.
+type Header struct {
+	Footer bool
+	Type   string // "default", "first" or "even"
+	Blocks []Block
 }
 
 // Footnote is the text of a footnote. A FootnoteRef with its ID marks where
@@ -127,6 +145,9 @@ type PageCSS struct {
 	Width, Height int    // the size, 0 when not given
 	Orientation   string // "portrait", "landscape" or "" when not given
 	Margins       [4]int // by side (Top..Right); -1 when not given
+	// Header and Footer are the distances of the header and the footer
+	// from the edge of the paper; -1 when not given.
+	Header, Footer int
 }
 
 // Meta holds document properties.
@@ -264,6 +285,8 @@ type ParaProps struct {
 	// Spacer marks an empty paragraph one point high that keeps two shaded
 	// blocks apart; only Shade applies to it.
 	Spacer bool
+	// Section, if set, ends with this paragraph.
+	Section *Section
 }
 
 // TabStop is a custom tab stop. Pos is in twips from the start of the text
@@ -364,8 +387,8 @@ type TOC struct {
 	Levels int // 1..9
 }
 
-// Inline is an inline node: *Text, *LineBreak, *Link, *Image, *Bookmark or
-// *FootnoteRef.
+// Inline is an inline node: *Text, *LineBreak, *Link, *Image, *Bookmark,
+// *FootnoteRef or *Field.
 type Inline interface{ inline() }
 
 // Text is a run of text with uniform formatting. A newline in Text is a line
@@ -425,6 +448,15 @@ func (*Image) inline()       {}
 func (*Bookmark) inline()    {}
 func (*BookmarkEnd) inline() {}
 func (*FootnoteRef) inline() {}
+func (*Field) inline()       {}
+
+// Field is a field that Word fills in, such as PAGE, with Text as the
+// result shown until it does.
+type Field struct {
+	Code  string
+	Text  string
+	Props RunProps
+}
 
 // FootnoteRef is the reference mark of a footnote, numbered by the reader.
 type FootnoteRef struct {

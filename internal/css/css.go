@@ -163,8 +163,10 @@ type Stylesheet struct {
 	order    int
 	nthCache map[*html.Node]int
 
-	page        []Decl // declarations of @page rules without a selector, in order
-	pageSkipped int    // @page rules with a selector (:first, named pages)
+	page        []Decl            // declarations of @page rules without a selector, in order
+	named       map[string][]Decl // those of named pages, by name
+	pageDecls   int               // declarations kept in page and named
+	pageSkipped int               // @page rules for some pages (:first, :left, :right)
 
 	counterStyles map[string]CounterStyle
 }
@@ -204,7 +206,7 @@ func (s *Stylesheet) CounterStyle(name string) (st CounterStyle, ok bool) {
 
 func (s *Stylesheet) addCounterStyle(name, body string) {
 	name = strings.ToLower(strings.TrimSpace(name))
-	if !isIdent(name) {
+	if !IsIdent(name) {
 		return
 	}
 	var r CounterStyle
@@ -238,12 +240,36 @@ func (s *Stylesheet) addCounterStyle(name, body string) {
 // @top-center are left out.
 func (s *Stylesheet) PageDecls() []Decl { return s.page }
 
+// NamedPageDecls returns the declarations of the @page rules of a named
+// page, in source order. The name is in lower case.
+func (s *Stylesheet) NamedPageDecls(name string) []Decl { return s.named[name] }
+
 // PageRulesSkipped returns how many @page rules were ignored because they
-// select some pages only (:first, :left, :right, named pages).
+// select some pages only (:first, :left, :right).
 func (s *Stylesheet) PageRulesSkipped() int { return s.pageSkipped }
 
 // maxPageDecls bounds the @page declarations kept.
 const maxPageDecls = 256
+
+// addPage keeps the declarations of an @page rule for all pages or for a
+// named page. Margin boxes are left out.
+func (s *Stylesheet) addPage(name, body string) {
+	if name != "" && !IsIdent(name) {
+		s.pageSkipped++
+		return
+	}
+	decls := ParseDeclarations(stripBlocks(body))
+	decls = decls[:min(len(decls), maxPageDecls-s.pageDecls)]
+	s.pageDecls += len(decls)
+	if name == "" {
+		s.page = append(s.page, decls...)
+		return
+	}
+	if s.named == nil {
+		s.named = map[string][]Decl{}
+	}
+	s.named[name] = append(s.named[name], decls...)
+}
 
 // stripBlocks removes nested {...} blocks, such as @page margin boxes, from
 // a rule body.
@@ -332,12 +358,7 @@ func (s *Stylesheet) parse(t string, depth int) {
 			case "@supports", "@layer":
 				s.parse(body, depth+1)
 			case "@page":
-				if strings.TrimSpace(rest) != "" {
-					s.pageSkipped++
-				} else if len(s.page) < maxPageDecls {
-					decls := ParseDeclarations(stripBlocks(body))
-					s.page = append(s.page, decls[:min(len(decls), maxPageDecls-len(s.page))]...)
-				}
+				s.addPage(strings.ToLower(strings.TrimSpace(rest)), body)
 			}
 			continue
 		}

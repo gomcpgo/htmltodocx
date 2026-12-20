@@ -39,6 +39,10 @@ type Options struct {
 	// their @page rules ask for. It settles the page setup and returns the
 	// text area, which replaces TextWidth and TextHeight.
 	Page func(model.PageCSS) (textWidth, textHeight int)
+	// NamedPage, if set, is called once for each named page in use, after
+	// Page, with what its own @page rules ask for. It settles its setup and
+	// returns its text area.
+	NamedPage func(name string, pc model.PageCSS) (textWidth, textHeight int)
 	// TOCLevels, if more than 0, adds a table of contents listing headings
 	// of levels 1 to TOCLevels: in place of the first element marked
 	// role="doc-toc", or else at the start.
@@ -75,16 +79,18 @@ const (
 	itemBookmarkEnd
 	itemTab
 	itemNoteRef
+	itemField
 )
 
 type item struct {
-	kind int
-	text []byte // text of a run, or the name of a bookmark
-	pre  bool   // preformatted text: do not trim
-	rp   model.RunProps
-	link *linkRef
-	img  *model.Image
-	note int // footnote id, for itemNoteRef
+	kind  int
+	text  []byte // text of a run, or the name of a bookmark
+	pre   bool   // preformatted text: do not trim
+	rp    model.RunProps
+	link  *linkRef
+	img   *model.Image
+	note  int    // footnote id, for itemNoteRef
+	field string // the code of a field, for itemField
 }
 
 type paraBuilder struct {
@@ -125,6 +131,7 @@ type bctx struct {
 	link        *linkRef
 	listLevel   int       // -1 outside lists
 	listIndent  int       // of the text of the list item around the content
+	page        string    // the name of the page the content is on, or ""
 	above       *markPart // the number of the list item around the content, or nil
 	avail       int       // width available to content, twips
 	depth       int
@@ -151,7 +158,7 @@ type conv struct {
 	notes        map[string]*noteInfo
 	notesGone    map[*html.Node]bool
 	noteRefs     map[*html.Node]*noteInfo // footnote references, with their notes
-	inNote       bool                     // converting a footnote's text
+	inNote       bool                     // converting a footnote's text, or a header's
 	pendingBreak bool
 	// spaceBefore says that a browser would leave space between the block
 	// written last and the next one: a margin, or a flex or grid row gap.
@@ -166,6 +173,17 @@ type conv struct {
 	marginTop   vmargin
 	marginTopBy int
 	edges       map[model.Block]*blockEdges
+
+	// Sections (page.go): the one being written, the first of its blocks,
+	// the element that started it, the text areas of the plain page and of
+	// the named pages, and where the headers and footers came from.
+	section     *model.Section
+	sectionFrom int
+	sectionBy   *html.Node
+	plainArea   [2]int
+	pageAreas   map[string][2]int
+	headerSrc   map[*model.Header]headerSource
+	headerAgain map[headerKey]*model.Header
 
 	ids        map[string]bool   // every id and anchor name in the document
 	refs       map[string]bool   // fragments that some link points at
@@ -198,28 +216,33 @@ type conv struct {
 // Convert builds the document model for the HTML tree under root.
 func Convert(ctx context.Context, root *html.Node, opt Options) (*model.Document, error) {
 	c := &conv{
-		ctx:        ctx,
-		opt:        opt,
-		rootPt:     model.BaseSizePt,
-		doc:        &model.Document{},
-		ids:        map[string]bool{},
-		refs:       map[string]bool{},
-		bookmarks:  map[string]string{},
-		usedNames:  map[string]bool{},
-		nameSeq:    map[string]int{},
-		bookmarked: map[string]bool{},
-		schemes:    map[model.NumScheme]*model.NumScheme{},
-		bulletNums: map[*model.NumScheme]int{},
-		lastLists:  map[int]*list{},
-		marks:      map[*model.Paragraph]*mark{},
-		counters:   map[string][]counter{},
-		ended:      map[string]counter{},
-		images:     map[string]*imageEntry{},
-		imageData:  map[[32]byte]*model.ImageData{},
-		warned:     map[string]bool{},
-		edges:      map[model.Block]*blockEdges{},
-		base:       opt.BaseURL,
+		ctx:         ctx,
+		opt:         opt,
+		rootPt:      model.BaseSizePt,
+		doc:         &model.Document{},
+		ids:         map[string]bool{},
+		refs:        map[string]bool{},
+		bookmarks:   map[string]string{},
+		usedNames:   map[string]bool{},
+		nameSeq:     map[string]int{},
+		bookmarked:  map[string]bool{},
+		schemes:     map[model.NumScheme]*model.NumScheme{},
+		bulletNums:  map[*model.NumScheme]int{},
+		lastLists:   map[int]*list{},
+		marks:       map[*model.Paragraph]*mark{},
+		counters:    map[string][]counter{},
+		ended:       map[string]counter{},
+		images:      map[string]*imageEntry{},
+		imageData:   map[[32]byte]*model.ImageData{},
+		warned:      map[string]bool{},
+		edges:       map[model.Block]*blockEdges{},
+		base:        opt.BaseURL,
+		section:     &model.Section{},
+		pageAreas:   map[string][2]int{},
+		headerSrc:   map[*model.Header]headerSource{},
+		headerAgain: map[headerKey]*model.Header{},
 	}
+	c.doc.Sections = []*model.Section{c.section}
 	c.sink = &c.doc.Blocks
 	c.prepass(root)
 	c.findNotes(root)
@@ -227,6 +250,7 @@ func Convert(ctx context.Context, root *html.Node, opt Options) (*model.Document
 		c.opt.TextWidth, c.opt.TextHeight = opt.Page(c.pageCSS())
 		opt = c.opt
 	}
+	c.plainArea = [2]int{opt.TextWidth, opt.TextHeight}
 
 	bc := bctx{
 		st:        style{emPt: model.BaseSizePt},
@@ -244,6 +268,7 @@ func Convert(ctx context.Context, root *html.Node, opt Options) (*model.Document
 		c.flushPara()
 	}
 	c.spaceBlocks(c.doc.Blocks)
+	c.sectionHeaders()
 	c.number()
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -464,6 +489,10 @@ func (c *conv) element(n *html.Node, bc bctx) {
 		c.foreign(n, bc)
 		return
 	}
+	if (tag == "header" || tag == "footer") && hasAttr(n, "hidden") {
+		c.pageHeader(n, bc)
+		return
+	}
 	if skipTags[tag] || hasAttr(n, "hidden") {
 		return
 	}
@@ -492,6 +521,7 @@ func (c *conv) element(n *html.Node, bc bctx) {
 	if bx.display == "none" {
 		return
 	}
+	c.followPage(n, &bc, bx.page)
 	if bx.hasCounters() {
 		if carriesOn(n) {
 			c.keepCounters(&bx)
@@ -561,6 +591,12 @@ func (c *conv) element(n *html.Node, bc bctx) {
 			c.para.lastSpace = true
 		}
 	case "button":
+		c.generic(n, bc, st, bx, false)
+	case "span":
+		if code := fieldCodes[attr(n, "data-field")]; code != "" {
+			c.field(code, n, bc, st)
+			return
+		}
 		c.generic(n, bc, st, bx, false)
 	default:
 		c.generic(n, bc, st, bx, false)
@@ -1346,6 +1382,9 @@ func (c *conv) flushPara() {
 			in = &model.BookmarkEnd{Name: string(it.text)}
 		case itemNoteRef:
 			in = &model.FootnoteRef{ID: it.note}
+			content = true
+		case itemField:
+			in = &model.Field{Code: it.field, Text: string(it.text), Props: it.rp}
 			content = true
 		}
 		if it.kind == itemBookmarkEnd && it.link == nil {

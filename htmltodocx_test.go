@@ -195,8 +195,12 @@ func checkPackage(t testing.TB, parts map[string][]byte) {
 		}
 	}
 	checkRels(doc, rels)
-	// Parts copied from a reference document, such as headers.
+	// Parts copied from a reference document, such as headers, and our own.
 	for name, data := range parts {
+		if regexp.MustCompile(`^word/(header|footer)\d+\.xml$`).MatchString(name) &&
+			!strings.Contains(string(parts["[Content_Types].xml"]), `<Override PartName="/`+name+`"`) {
+			t.Fatalf("%s has no content type", name)
+		}
 		dir, base := path.Split(name)
 		if !strings.HasPrefix(name, "word/") || !strings.HasSuffix(name, ".xml") || strings.Contains(name, "_rels/") ||
 			name == "word/document.xml" || name == "word/footnotes.xml" {
@@ -2213,6 +2217,9 @@ td, th { padding: 6px 12px }</style>
 			`<ul><li>c</li><li style="margin-top: 6pt">d</li></ul><table style="margin-top: 12pt"><tr><td>e</td></tr></table><p>f</p>`},
 		input{name: "rtl", html: `<table dir="rtl" align="right"><tr><td style="border-left: 3pt solid #ff0000; padding-left: 4pt">a</td><td>b</td></tr></table>` +
 			`<p dir="rtl" style="margin-right: 36pt">c</p><blockquote dir="rtl" style="border-inline-start: 2pt solid #cccccc"><p>d</p></blockquote>`},
+		input{name: "pages", html: pagesCSS + `<header hidden><p>Page <span data-field="page">1</span></p></header>` +
+			`<header data-page="even" hidden><table><tr><td><img src="` + pngDataURI + `" alt="Logo"></td></tr></table></header><footer data-page="first" hidden></footer>` +
+			`<p>a</p><section class="wide"><footer hidden><p><a href="https://example.com/">b</a></p></footer><table><tr><td>c</td></tr></table></section><p>d</p>`},
 		input{name: "reference", html: refHTML, opts: &Options{Reference: refDocx(t), TOC: true},
 			copied: []string{"header1.xml", "footer2.xml", "fontTable.xml"}},
 	)
@@ -2234,7 +2241,7 @@ td, th { padding: 6px 12px }</style>
 			files = append(files, name)
 		}
 	}
-	for _, want := range []string{"notes-toc-footnotes.xml", "reference-styles.xml", "reference-numbering.xml"} {
+	for _, want := range []string{"notes-toc-footnotes.xml", "reference-styles.xml", "reference-numbering.xml", "pages-header2.xml", "pages-footer3.xml"} {
 		if !slices.Contains(files, filepath.Join(dir, want)) {
 			t.Fatalf("%s was not produced, so it is not validated", want)
 		}
@@ -2263,6 +2270,8 @@ func FuzzConvert(f *testing.F) {
 	f.Add(`<table><tr><td rowspan=0 colspan=999>x<td rowspan=3><tr><td colspan=-1>`)
 	f.Add(`<style>a b c d e f g h{color:red} @media print{p{}} x:nth-child(-n+3){}</style><p style="font:bold 1e9px/0 x;margin:-1px">`)
 	f.Add(`<ol start=99999999999><li value=x><ul><li><ol><li></ol></ul></ol><a href="#%zz">`)
+	f.Add(`<style>@page w{size:1in 99in;margin:9in} .w{page:w}</style><header hidden><div class=w>x</div></header><section class=w><header hidden data-page=even><span data-field=page>` +
+		`</header><table><tr><td class=w></table></section><p style="page:q"><span data-field=pages>9`)
 	f.Fuzz(func(t *testing.T, html string) {
 		data, err := ConvertString(context.Background(), html, &Options{Created: fixedTime})
 		if err != nil {
