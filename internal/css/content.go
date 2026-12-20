@@ -88,7 +88,7 @@ func ParseContent(v string) (items []ContentItem, ok bool) {
 
 func contentFunction(name string, args []string) (ContentItem, bool) {
 	ident := func(k int) string {
-		if k >= len(args) || !isIdent(args[k]) {
+		if k >= len(args) || !IsIdent(args[k]) {
 			return ""
 		}
 		return args[k]
@@ -129,7 +129,8 @@ func contentFunction(name string, args []string) (ContentItem, bool) {
 	return ContentItem{}, false
 }
 
-func isIdent(s string) bool {
+// IsIdent reports whether s is a CSS identifier.
+func IsIdent(s string) bool {
 	if s == "" || (s[0] >= '0' && s[0] <= '9') {
 		return false
 	}
@@ -208,7 +209,7 @@ func ParseCounterOps(v string, def int) []CounterOp {
 			}
 			continue
 		}
-		if !isIdent(f) {
+		if !IsIdent(f) {
 			continue
 		}
 		switch strings.ToLower(f) {

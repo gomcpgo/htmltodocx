@@ -193,9 +193,22 @@ Column widths are measured with each column's own padding (the widest its single
 
 The page comes from three places, in order of strength: `Options.Page`, a reference document (below), and the document's CSS `@page` rules, then the defaults (A4 portrait, one inch). Each field counts on its own: a caller who sets only `Landscape` still gets the `@page` size, turned. The CLI passes its page flags only when they are given, so a document's own `@page` is not overridden by the flags' defaults.
 
-`@page` is read only when all CSS is applied. `size` takes `auto`, `portrait`, `landscape`, a named size (A3 to A5, B4, B5, JIS-B4, JIS-B5, letter, legal, ledger) with or without an orientation, or one or two lengths; `margin` and its longhands take one to four lengths. Only absolute units count, since a page has no font size or containing block for `em` or `%` to refer to. Rules that select some pages (`:first`, `:left`, `:right`, named pages) are ignored with a warning, since a Word section has one setup, and so are margin boxes such as `@top-center`. Later rules win. Sizes are clamped to Word's limits (1 to 22 inches); margins that leave less than an inch of text are dropped, as before.
+`@page` is read only when all CSS is applied. `size` takes `auto`, `portrait`, `landscape`, a named size (A3 to A5, B4, B5, JIS-B4, JIS-B5, letter, legal, ledger) with or without an orientation, or one or two lengths; `margin` and its longhands take one to four lengths. Only absolute units count, since a page has no font size or containing block for `em` or `%` to refer to. `--header-distance` and `--footer-distance` set how far the header and footer are from the edge of the paper (half an inch by default). Rules that select some pages (`:first`, `:left`, `:right`) are ignored with a warning, and so are margin boxes such as `@top-center` (issue #51). Later rules win. Sizes are clamped to Word's limits (1 to 22 inches); margins that leave less than an inch of text are dropped, as before.
 
 The page has to be known before the body is converted, because image and table widths depend on the text width. `dom.Options.Page` is a callback: the reader calls it once the stylesheets are read, and the caller settles the page and returns the text area.
+
+### Sections
+
+- **A named page starts a Word section.** Where the `page` property of an element changes the page that the content is on, the reader starts a section, as a browser starts a page there. `dom.Options.NamedPage` settles the setup of each named page once: what its `@page` rules give, over the setup of the plain pages, including `Options.Page` and a reference document. A name without rules has the setup of the plain pages, and still starts a section. While a named page lasts, widths of tables and images, and the header, use its text area.
+- **Word starts a section only between blocks of the body,** so a change inside a table, a list, a box or a note is ignored with a warning.
+- **A section ends with its last paragraph,** which holds its properties (`w:sectPr` in `w:pPr`). After a table, a paragraph one point high is added for them. The last section's properties end the body.
+
+### Headers and footers
+
+- **Hidden `header` and `footer` elements are the headers and footers,** in the form `docxtohtml` writes. Those at the start of the body are the document's; those in the element that starts a named page are that section's. Hidden ones elsewhere are dropped, as before, and those that are not hidden are text. `data-page="first"` and `"even"` give the first and even pages theirs, and a later one of the same kind replaces an earlier one. They are converted like the body, into parts of their own (`header1.xml` and so on) with their own relationships, and a footnote reference in them is text.
+- **What the pages show is what a browser would show,** where Word's rules differ. In Word a section shows its default header on its first page and on even pages unless it has one for them, but only while these pages are not set apart (`w:titlePg` on the section, `w:evenAndOddHeaders` for the whole document). Where they are, a section with a default header and none for these pages gets the default one there too. In Word a section without a header of its own shows that of the section before, as wide as it was made; in the HTML it shows the document's, as wide as the text of its own pages. So a section after one with its own headers gets those of the document again, without the one of the first page, and so does a section whose text has another width, such as a landscape one, with the headers made again for that width. Where the document has none of that kind, it gets an empty one.
+- **The headers and footers of the HTML replace those of a reference document,** with its first and even pages. The reference document's are used where the HTML has none at all.
+- **`<span data-field="page">` and `"pages"` are fields** (`PAGE` and `NUMPAGES`), anywhere in the document. Their text is the result Word shows until it updates them, which it does by itself in headers and footers. They are written with `w:fldChar` and the formatting on every run, since Word drops the formatting of the result of a `w:fldSimple` when it updates it.
 
 ### Table of contents
 
@@ -268,7 +281,7 @@ The schema imports the `xml:` namespace without saying where to find it. Add a s
 
 `xmllint` comes with libxml2. On Windows, winget has no package for it; MSYS2 does (`pacman -S mingw-w64-ucrt-x86_64-libxml2`, then put `C:\msys64\ucrt64\bin` on `PATH`).
 
-Besides the `testdata` inputs, `TestSchema` validates a document with footnotes, a table of contents, `@page`, cell padding and highlighted code, and one made with a reference document. All the `word/*.xml` parts we write are checked; parts copied unchanged from a reference document are not.
+Besides the `testdata` inputs, `TestSchema` validates a document with footnotes, a table of contents, `@page`, cell padding and highlighted code, one with sections, headers and footers, and one made with a reference document. All the `word/*.xml` parts we write are checked; parts copied unchanged from a reference document are not.
 
 ### Not yet checked automatically
 
@@ -277,5 +290,5 @@ Opening the files in Microsoft Word, Google Docs and LibreOffice. Schema validit
 ## Roadmap
 
 - **v0.2 (done):** footnotes, syntax highlighting, reference `.docx` (styles, numbering, headers and footers from a user's file), cell padding, table of contents field, `@page` size and margins.
-- **Next:** `@page :first` as a separate first-page setup, footnote numbering formats, endnotes for notes the author marks as such.
+- **Next:** footnote numbering formats, endnotes for notes the author marks as such, `@page :first` and margin boxes (#51).
 - **Later:** text in the SVG fallback rendering, MathML to OMML, tracked changes from `<ins>`/`<del>`, an HTTP resource loader with limits.

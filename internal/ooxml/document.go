@@ -36,11 +36,16 @@ type pkgState struct {
 	// what is added to our list ids to keep them apart from its own.
 	styleMap  map[string]string
 	numOffset int
-	// sectExtra is written into the section properties before the page
-	// size: header and footer references.
-	sectExtra string
-	titlePg   bool
-	reference bool // the styles are those of a reference document
+	// The setup of the plain pages and of the named ones, the references
+	// to the headers and footers of each section, and those of a reference
+	// document, which go in the first section (sectExtra, titlePg).
+	page         Page
+	named        map[string]Page
+	headerRefs   map[*model.Section]string
+	firstSection *model.Section
+	sectExtra    string
+	titlePg      bool
+	reference    bool // the styles are those of a reference document
 }
 
 func newPkgState() *pkgState {
@@ -69,38 +74,14 @@ func (d *docWriter) addRel(typ, target string, external bool) string {
 	return id
 }
 
-func (d *docWriter) document(doc *model.Document, opt Options) {
+func (d *docWriter) document(doc *model.Document) {
 	b := &d.b
 	b.s(xmlHeader, `<w:document xmlns:w="`, nsW, `" xmlns:r="`, nsR, `" xmlns:wp="`, nsWP,
 		`" xmlns:a="`, nsA, `" xmlns:pic="`, nsPic, `"><w:body>`)
 	d.tocEntries, d.tocOrder = planTOC(doc)
 	d.blocks(doc.Blocks, false)
-	b.s(`<w:sectPr>`, d.sectExtra, `<w:pgSz w:w="`)
-	b.i(opt.PageWidth)
-	b.s(`" w:h="`)
-	b.i(opt.PageHeight)
-	if opt.Landscape {
-		b.s(`" w:orient="landscape`)
-	}
-	b.s(`"/><w:pgMar w:top="`)
-	b.i(opt.MarginTop)
-	b.s(`" w:right="`)
-	b.i(opt.MarginRight)
-	b.s(`" w:bottom="`)
-	b.i(opt.MarginBottom)
-	b.s(`" w:left="`)
-	b.i(opt.MarginLeft)
-	b.s(`" w:header="`)
-	b.i(opt.HeaderDist)
-	b.s(`" w:footer="`)
-	b.i(opt.FooterDist)
-	b.s(`" w:gutter="`)
-	b.i(opt.Gutter)
-	b.s(`"/>`)
-	if d.titlePg {
-		b.s(`<w:titlePg/>`)
-	}
-	b.s(`</w:sectPr></w:body></w:document>`)
+	d.sectPr(doc.Sections[len(doc.Sections)-1])
+	b.s(`</w:body></w:document>`)
 }
 
 func (d *docWriter) blocks(blocks []model.Block, inCell bool) {
@@ -157,7 +138,11 @@ func (d *docWriter) paragraph(p *model.Paragraph, afterTable bool) {
 			b.s(`<w:shd w:val="clear" w:color="auto" w:fill="`, pp.Shade, `"/>`)
 		}
 		b.s(`<w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/>`,
-			`<w:rPr><w:sz w:val="2"/><w:szCs w:val="2"/></w:rPr></w:pPr></w:p>`)
+			`<w:rPr><w:sz w:val="2"/><w:szCs w:val="2"/></w:rPr>`)
+		if pp.Section != nil {
+			d.sectPr(pp.Section)
+		}
+		b.s(`</w:pPr></w:p>`)
 		return
 	}
 	b.s(`<w:p>`)
@@ -275,6 +260,9 @@ func (d *docWriter) paragraph(p *model.Paragraph, afterTable bool) {
 	if pp.MarkFont != "" || pp.MarkHalfPt > 0 {
 		d.runProps(&model.RunProps{Font: pp.MarkFont, SizeHalfPt: pp.MarkHalfPt}, false)
 	}
+	if pp.Section != nil {
+		d.sectPr(pp.Section)
+	}
 	if b.Len() == empty {
 		b.Truncate(mark)
 	} else {
@@ -315,6 +303,25 @@ func (d *docWriter) inlines(ins []model.Inline, inLink bool) {
 			b.s(`</w:r>`)
 		case *model.LineBreak:
 			b.s(`<w:r><w:br/></w:r>`)
+		case *model.Field:
+			// Each run has the formatting, which Word gives the result
+			// when it updates the field. It drops that of a w:fldSimple.
+			run := func(inner ...string) {
+				b.s(`<w:r>`)
+				d.runProps(&v.Props, inLink)
+				b.s(inner...)
+				b.s(`</w:r>`)
+			}
+			run(`<w:fldChar w:fldCharType="begin"/>`)
+			run(`<w:instrText xml:space="preserve"> `, v.Code, ` </w:instrText>`)
+			run(`<w:fldChar w:fldCharType="separate"/>`)
+			if v.Text != "" {
+				b.s(`<w:r>`)
+				d.runProps(&v.Props, inLink)
+				d.runText(v.Text)
+				b.s(`</w:r>`)
+			}
+			run(`<w:fldChar w:fldCharType="end"/>`)
 		case *model.FootnoteRef:
 			b.s(`<w:r><w:rPr><w:rStyle w:val="`, d.sid(model.StyleFootnoteRef), `"/></w:rPr><w:footnoteReference w:id="`)
 			b.i(v.ID)

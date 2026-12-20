@@ -11,8 +11,20 @@ import (
 )
 
 // Options controls the parts of the package that do not come from the
-// document model. Lengths are in twips.
+// document model.
 type Options struct {
+	// Page is the setup of the plain pages, and Named that of each named
+	// page in use.
+	Page
+	Named map[string]Page
+	// Reference, if set, is a reference document whose styles, headers
+	// and other parts the output takes on.
+	Reference *Reference
+	Created   time.Time
+}
+
+// Page is the setup of the pages of a section. Lengths are in twips.
+type Page struct {
 	PageWidth    int
 	PageHeight   int
 	Landscape    bool
@@ -21,22 +33,23 @@ type Options struct {
 	MarginBottom int
 	MarginLeft   int
 	// HeaderDist and FooterDist are the distances of the header and the
-	// footer from the edge of the page; both 0 means the default.
+	// footer from the edge of the page.
 	HeaderDist, FooterDist int
 	Gutter                 int
-	// Reference, if set, is a reference document whose styles, headers
-	// and other parts the output takes on.
-	Reference *Reference
-	Created   time.Time
 }
 
 // Write writes doc to w as a .docx package.
 func Write(w io.Writer, doc *model.Document, opt Options) error {
 	ref := opt.Reference
-	if opt.HeaderDist == 0 && opt.FooterDist == 0 {
-		opt.HeaderDist, opt.FooterDist = 708, 708
-	}
 	state := newPkgState()
+	state.page, state.named, state.firstSection = opt.Page, opt.Named, doc.Sections[0]
+	ownHeaders, evenOdd := false, false
+	for _, s := range doc.Sections {
+		for _, h := range s.Headers {
+			ownHeaders = true
+			evenOdd = evenOdd || h.Type == "even"
+		}
+	}
 	d := newDocWriter(state)
 	// Fixed relationships come first so their IDs are stable.
 	d.addRel(relStyles, "styles.xml", false)
@@ -49,7 +62,6 @@ func Write(w io.Writer, doc *model.Document, opt Options) error {
 	hasNums := len(doc.Nums) > 0
 	var numbering []byte
 	var extra []part // parts copied from the reference
-	evenOdd := false
 	if ref != nil {
 		state.reference = true
 		if ref.Styles != nil {
@@ -80,7 +92,12 @@ func Write(w io.Writer, doc *model.Document, opt Options) error {
 			copyPart(ref.FontTable, relFontTable, ctFontTable)
 		}
 		var sect buf
+		// The headers and footers of the HTML replace those of the
+		// reference document.
 		for _, h := range ref.HdrFtr {
+			if ownHeaders {
+				break
+			}
 			kind, typ, ct := "header", relHeader, ctHeader
 			if h.footer {
 				kind, typ, ct = "footer", relFooter, ctFooter
@@ -92,7 +109,7 @@ func Write(w io.Writer, doc *model.Document, opt Options) error {
 			}
 		}
 		state.sectExtra = string(sect.Bytes())
-		state.titlePg = ref.TitlePg && len(ref.HdrFtr) > 0
+		state.titlePg = ref.TitlePg && len(ref.HdrFtr) > 0 && !ownHeaders
 		for _, f := range ref.files {
 			extra = append(extra, part{name: "word/" + f.name, data: f.data, ext: f.ext, stored: true})
 		}
@@ -110,7 +127,10 @@ func Write(w io.Writer, doc *model.Document, opt Options) error {
 	if hasNotes {
 		d.addRel(relFootnotes, "footnotes.xml", false)
 	}
-	d.document(doc, opt)
+	var headers []part
+	state.headerRefs, headers = d.headerParts(doc, evenOdd)
+	extra = append(extra, headers...)
+	d.document(doc)
 	// The footnotes are written after the document, which numbers the
 	// bookmarks and pictures they share ids with.
 	if hasNotes {

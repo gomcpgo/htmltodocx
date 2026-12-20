@@ -92,6 +92,7 @@ type box struct {
 	autoRight   bool
 	breakBefore bool
 	breakAfter  bool
+	page        string // the name in the page property, or "" for auto
 	width       css.Length
 	height      css.Length
 	hasWidth    bool
@@ -1285,6 +1286,13 @@ func (c *conv) applyDecl(st *style, bx *box, parent *style, d css.Decl) {
 		bx.breakAfter, bx.avoidAfter = isPageBreak(lv), isAvoid(lv)
 	case "page-break-inside", "break-inside":
 		bx.avoidInside = isAvoid(lv)
+	case "page":
+		switch {
+		case lv == "auto":
+			bx.page = ""
+		case css.IsIdent(lv):
+			bx.page = lv
+		}
 	case "width":
 		if l, ok := css.ParseLength(lv); ok && l.V > 0 && l.Unit != "" {
 			bx.width, bx.hasWidth = l, true

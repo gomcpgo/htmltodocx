@@ -79,6 +79,8 @@ The command loads images and stylesheets only from the input file's directory (o
 | `svg` | Inline drawings become pictures: the drawing itself, which Word 2016 and later show, plus a PNG rendering for other readers. Scripts, event handlers and outside references are removed |
 | `figure`, `figcaption` | Picture kept with its Caption-style paragraph |
 | `hr` | Horizontal rule |
+| `<header hidden>`, `<footer hidden>` | Headers and footers, at the start of the body or of an element that starts a named page. `data-page="first"` or `"even"` gives the first or even pages theirs; an empty one means none there |
+| `<span data-field="page">`, `<span data-field="pages">` | Page number and page count fields, showing the span's text until Word updates them |
 | `title`, `meta`, `html lang` | Document properties and language |
 | `lang`, `dir="rtl"` | Run language, right-to-left paragraphs, and right-to-left tables with their columns in visual order |
 
@@ -86,7 +88,7 @@ The command loads images and stylesheets only from the input file's directory (o
 
 Selectors: type, class, id, attribute (`[a]`, `=`, `~=`, `|=`, `^=`, `$=`, `*=`), descendant, child `>`, sibling `+` and `~`, `:first-child`, `:last-child`, `:only-child`, `:nth-child()`, `:first-of-type`, `:last-of-type`, `:not()`, `:where()`, `:root`, `:link`, `:empty`. Specificity, source order and `!important` are honoured. `@media print` and `@media all` blocks apply; screen-only and width-dependent blocks do not.
 
-Properties: `color`, `background-color`, `background`, `background-image`, `font-family`, `font-size`, `font-weight`, `font-style`, `font` , `font-variant: small-caps`, `text-transform`, `text-decoration` (with the kind and colour of an underline, and a double line through the text), `text-align`, `vertical-align`, `line-height`, `letter-spacing`, `text-indent`, `margin` in all its forms (see [`docs/margins.md`](docs/margins.md)), `white-space`, `display` (`none`, block, inline, `flex`, `grid`, `inline-block`), `flex-direction`, `justify-content`, `grid-template-columns`, `gap`, `visibility`, `direction`, `list-style-type`, `page-break-before/after/inside`, `break-before/after/inside` (page breaks and `avoid`), `width`, `height` (also on table rows), `border` in all its forms on tables, cells and blocks, including the logical ones such as `border-inline-start`, `padding` on table cells and on blocks that draw a border or background, and `@page` `size` and `margin`.
+Properties: `color`, `background-color`, `background`, `background-image`, `font-family`, `font-size`, `font-weight`, `font-style`, `font` , `font-variant: small-caps`, `text-transform`, `text-decoration` (with the kind and colour of an underline, and a double line through the text), `text-align`, `vertical-align`, `line-height`, `letter-spacing`, `text-indent`, `margin` in all its forms (see [`docs/margins.md`](docs/margins.md)), `white-space`, `display` (`none`, block, inline, `flex`, `grid`, `inline-block`), `flex-direction`, `justify-content`, `grid-template-columns`, `gap`, `visibility`, `direction`, `list-style-type`, `page-break-before/after/inside`, `break-before/after/inside` (page breaks and `avoid`), `width`, `height` (also on table rows), `border` in all its forms on tables, cells and blocks, including the logical ones such as `border-inline-start`, `padding` on table cells and on blocks that draw a border or background, `page` (named pages become Word sections), and `@page` `size`, `margin`, `--header-distance` and `--footer-distance`, also in rules for named pages.
 
 Flex and grid layouts are approximated, since Word paragraphs cannot sit side by side. Items always stay separate. A row of short items stays on one line: spread items (`justify-content: space-between`) are split by a space and a tab, with a right tab stop at the margin, and packed items by a space. A grid of short items gives one line per grid row with tab stops at the columns. Items holding block content (cards, panels) become one block each. `inline-block` boxes keep a space from the words around them.
 
@@ -98,7 +100,7 @@ Font, colour, size and line height set on `body` become the document's defaults 
 
 ## Not yet supported
 
-Text in the PNG rendering of SVG, MathML (its text is kept), floats and positioning, `calc()`, `@page :first` and named pages, endnotes. Unsupported markup degrades to its text and is reported through `Warn`.
+Text in the PNG rendering of SVG, MathML (its text is kept), floats and positioning, `calc()`, `@page :first`, `:left`, `:right` and margin boxes, endnotes. Unsupported markup degrades to its text and is reported through `Warn`.
 
 HTML nested more than 512 elements deep is rejected by the parser and `Convert` returns an error. `Convert` also returns an error for a reference document it cannot read (`ErrReference`).
 
