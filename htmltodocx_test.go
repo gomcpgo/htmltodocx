@@ -2113,6 +2113,41 @@ func TestTableColumnWidths(t *testing.T) {
 	}
 }
 
+func TestTablePictureWidths(t *testing.T) {
+	const img = `<img src="` + pngDataURI + `" `
+	cols := func(cell string) []int {
+		table := `<table style="width:100%"><tr><td>` + cell + `</td><td>Annual report</td></tr></table>`
+		return gridCols(body(t, table, nil))[0]
+	}
+
+	// 32 CSS pixels and 24 points are the same size. Neither should
+	// take most of the table away from the longer text.
+	want := cols(img + `width="32">`)
+	if want[0] >= want[1] {
+		t.Fatalf("small picture gets the wider column: %v", want)
+	}
+	unknown := cols(img + `>`)
+	tests := []struct {
+		name, cell string
+		widths     []int
+	}{
+		{"points", img + `style="width:24pt">`, want},
+		{"stylesheet", `<style>.logo { width:2em; font-size:12pt }</style>` + img + `class="logo" width="320">`, want},
+		{"svg", `<svg width="32" height="32"><rect width="32" height="32"/></svg>`, want},
+		{"svg style", `<svg width="320" height="320" style="width:24pt"><rect width="32" height="32"/></svg>`, want},
+		// A percentage depends on the column itself, so it has no fixed
+		// width to measure, even when it overrides a width attribute.
+		{"percentage", img + `width="32" style="width:25%">`, unknown},
+		{"auto", img + `width="32" style="width:auto">`, unknown},
+		{"hidden", img + `style="display:none">Logo`, cols("Logo")},
+	}
+	for _, tt := range tests {
+		if got := cols(tt.cell); !slices.Equal(got, tt.widths) {
+			t.Errorf("%s: columns %v, want %v", tt.name, got, tt.widths)
+		}
+	}
+}
+
 // TestPandocReadsOutput uses the pandoc program, if installed, as an
 // independent reader: it must open our files and find the same structure.
 // pandoc is only ever run as a separate program on our own output.
