@@ -2,7 +2,6 @@ package dom
 
 import (
 	"math"
-	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -112,7 +111,7 @@ func (m *lineMeasure) text(s string, st *style) {
 // breaking a word (min) and the width it takes with no line breaks other
 // than forced ones (max), in twips, without slack. Each text is measured in
 // the style of the element holding it. unsized reports content that cannot
-// be measured from the markup: a picture without a width attribute, or a
+// be measured from the markup: a picture without a definite width, or a
 // nested table.
 func (c *conv) contentWidths(n *html.Node, st *style) (minW, maxW int, unsized bool) {
 	var m lineMeasure
@@ -132,10 +131,20 @@ func (c *conv) contentWidths(n *html.Node, st *style) (minW, maxW int, unsized b
 				case ch.Data == "br":
 					m.endLine()
 				case ch.Data == "img" || ch.Data == "svg":
-					if w, err := strconv.ParseFloat(strings.TrimSuffix(strings.TrimSpace(attr(ch, "width")), "px"), 64); err == nil && w > 0 && w < 1e5 {
+					cst, cbx := c.computeStyle(ch, pst)
+					if cbx.display == "none" {
+						continue
+					}
+					// computeStyle reads the width attribute of an img.
+					// An inline SVG supplies its own size when CSS does not.
+					if ch.Data == "svg" && !cbx.hasWidth {
+						cbx.width, cbx.hasWidth = attrLength(attr(ch, "width"))
+					}
+					w, ok := cbx.width.Points(cst.emPt, c.rootPt)
+					if cbx.hasWidth && ok && w > 0 && w < 1e5*0.75 { // 100,000px in points
 						m.endWord()
-						m.min = max(m.min, w*0.75)
-						m.line += w * 0.75
+						m.min = max(m.min, w)
+						m.line += w
 					} else {
 						unsized = true
 					}
